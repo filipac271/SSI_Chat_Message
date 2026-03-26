@@ -1,8 +1,8 @@
 # Repositório SSI 25/26
 
-- Nº Aluno 1 - Nome Aluno 1 (a preencher)
-- Nº Aluno 2 - Nome Aluno 2 (a preencher)
-- Nº Aluno 3 - Nome Aluno 3 (a preencher)
+- 106906 - Diogo José Ribeiro e Ribeiro
+- 107285 - Carolina Silva Martins
+- 107329 - Filipa Cangueiro Gonçalves
 
 ### Guiões Práticos
 
