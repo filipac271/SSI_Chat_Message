@@ -1,0 +1,129 @@
+import socket
+import threading
+import getpass
+import ca 
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+import sys
+import os
+import json
+
+# 1. Pega no caminho absoluto da pasta 'server'
+current_dir = os.path.dirname(os.path.abspath(__file__))
+
+# 2. Sobe um nível para a pasta 'projeto'
+parent_dir = os.path.dirname(current_dir)
+
+# 3. Adiciona a pasta 'projeto' ao radar do Python
+sys.path.append(parent_dir)
+
+# 4. Importa o módulo partilhado
+from common import crypto_utils
+
+
+
+
+HOST = "127.0.0.1"
+PORT = 9000
+
+clients: list[tuple[socket.socket, str]] = []
+clients_lock = threading.Lock()
+
+
+def broadcast(message: str, sender_addr: str) -> None:
+    with clients_lock:
+        for client_sock, addr in clients:
+            if addr != sender_addr:
+                try:
+                    client_sock.sendall(f"[{sender_addr}] {message}".encode())
+                except OSError:
+                    pass
+
+
+def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
+    print(f" Cliente ligado: {addr}")
+    with clients_lock:
+        clients.append((conn, addr))
+
+    #enviar o certeficado do server ao client
+    # enviar tambem a publickey que é para eles estabelecerem um difie helman?
+    conn.sendall(server_ca.public_bytes(serialization.Encoding.PEM))
+
+    #recever chave publica do cliente 
+    public_key_client_bytes = conn.recv(4096)
+    public_key_client = load_pem_public_key(public_key_client_bytes);
+    print("Public key do CLIENT recebida")
+
+    #estabelecer ligação segura entre o cliente e o servidor com chaves temproarias
+    temporary_priv_key, temporary_publi_key = crypto_utils.create_keys()
+    print("Foram criadas private e public keys temporarias no SERVER")
+    endoded_publi_key = temporary_publi_key.public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    conn.sendall(endoded_publi_key)
+    print("SERVER: Public key enviada ")
+
+    #calcular a derived_session_key
+    derived_session_key = crypto_utils.compute_session_key(temporary_priv_key,public_key_client)
+
+    bytes_recebidos_cifrados = conn.recv(1024)
+    bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,bytes_recebidos_cifrados)
+
+    
+    dados = json.loads(bytes_decifrados.decode("utf-8"))
+    print(dados)
+
+    client_cert = ca.create_client_certificate(dados["username"], load_pem_public_key(dados["public_key"].encode("utf-8")), server_pk, server_ca)
+
+    #Enviar certeficado ao client
+    conn.sendall(crypto_utils.encrypt_message(derived_session_key,((client_cert).public_bytes(serialization.Encoding.PEM))))
+    print("Certeficado enviado ao cliente")
+
+    try:
+        while True:
+            data = conn.recv(1024)
+            if not data:
+                break
+            message = data.decode().strip()
+            print(f"[{addr}] {message}")
+            broadcast(message, addr)
+    except ConnectionResetError:
+        pass
+    finally:
+        with clients_lock:
+            clients[:] = [(s, a) for s, a in clients if a != addr]
+        conn.close()
+        print(f" Cliente desligado: {addr}")
+
+
+def main() -> None:
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((HOST, PORT))
+    server.listen()
+    print(f"Servidor à escuta em {HOST}:{PORT} ...")
+    passphrase = getpass.getpass(prompt='Enter server password: ')
+    server_pk, server_ca = ca.verify_server_info(passphrase)
+
+    try:
+        while True:
+            conn, addr = server.accept()
+            addr_str = f"{addr[0]}:{addr[1]}"
+            thread = threading.Thread(target=handle_client, args=(conn, addr_str, server_ca, server_pk), daemon=True)
+            thread.start()
+    except KeyboardInterrupt:
+        print("\nServidor encerrado.")
+    finally:
+        server.close()
+
+
+if __name__ == "__main__":
+    main()
+
+
+
+
+
+
+
