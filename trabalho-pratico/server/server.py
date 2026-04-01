@@ -7,6 +7,8 @@ from cryptography.hazmat.primitives.serialization import load_pem_public_key
 import sys
 import os
 import json
+import user_story
+import base64
 
 # 1. Pega no caminho absoluto da pasta 'server'
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -66,19 +68,21 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
 
     #calcular a derived_session_key
     derived_session_key = crypto_utils.compute_session_key(temporary_priv_key,public_key_client)
+    #Verificar se o user já existe
 
     bytes_recebidos_cifrados = conn.recv(1024)
     bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,bytes_recebidos_cifrados)
-
     
     dados = json.loads(bytes_decifrados.decode("utf-8"))
     print(dados)
 
-    client_cert = ca.create_client_certificate(dados["username"], load_pem_public_key(dados["public_key"].encode("utf-8")), server_pk, server_ca)
+    authenticated_sucess = handle_register_or_login(dados, conn, derived_session_key, server_pk, server_ca)
 
-    #Enviar certeficado ao client
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key,((client_cert).public_bytes(serialization.Encoding.PEM))))
-    print("Certeficado enviado ao cliente")
+    #Estamos aqui a dar um return para enviar o cleinte embora 
+    # caso ele não tenha sido autenticado com sucesso para nao
+    # chegar ao try
+    if not authenticated_sucess:
+        return
 
     try:
         while True:
@@ -95,6 +99,69 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
             clients[:] = [(s, a) for s, a in clients if a != addr]
         conn.close()
         print(f" Cliente desligado: {addr}")
+
+
+def handle_register_or_login(dados, conn, derived_session_key, server_pk, server_ca):
+    if(dados["type"] == "login"):
+        return handle_login(dados,conn, derived_session_key)
+
+    elif(dados["type"] == "register"):
+        return handle_register(dados, conn, derived_session_key, server_pk, server_ca)
+
+
+
+def handle_login(dados, conn, derived_session_key):
+    #Se é para login entao é só usar a funcao de verificar as informações
+    if user_story.verify_user_info(dados["username"],dados["password"]):
+        dados_resposta = {
+            "status": "sucesso"
+        }
+        login = True
+        print("SUCESSOOOOOOOO")
+    else:
+        dados_resposta = {
+            "status": "erro",
+            "mensagem": "Username ou Password inválidos"
+        }
+        login = False
+        print("EROOOO")
+    
+    bytes_para_enviar = json.dumps(dados_resposta).encode("utf-8")
+    conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
+    return login
+
+
+
+def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
+
+    if user_story.user_exists(dados["username"]):
+        dados_resposta = {
+            "status": "erro"
+        }
+        print("ERROOOOOOOOOOOOOOO")
+        register = False
+    else:
+        client_cert = ca.create_client_certificate(dados["username"], load_pem_public_key(dados["public_key"].encode("utf-8")), server_pk, server_ca)
+        user_story.register_client(dados["username"], dados["password"], client_cert)
+
+        client_cert_bytes = (client_cert).public_bytes(serialization.Encoding.PEM)
+
+        dados_resposta = {
+            "status": "sucesso",
+            "certeficado":  base64.b64encode(client_cert_bytes).decode("utf-8")
+        }
+        register = True
+
+        print("Certeficado vai ser enviado ao cliente")
+
+        #Enviar certeficado ao client
+        # conn.sendall(crypto_utils.encrypt_message(derived_session_key, dados_resposta))
+    bytes_para_enviar = json.dumps(dados_resposta).encode("utf-8")
+    conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
+    return register
+    
+
+
 
 
 def main() -> None:

@@ -115,3 +115,6 @@ def create_client_certificate(username, public_key, server_pk, ca_cert):
     ).sign(server_pk, hashes.SHA256())
   
   return client_ca
+
+#def verify_existing_client(username, password):
+   
