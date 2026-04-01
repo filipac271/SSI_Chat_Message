@@ -9,15 +9,18 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from cryptography.hazmat.primitives import hashes
 import datetime
 
+
+
+
 file_path_pkserver = '../certs/ca_pkey.pem'
 file_path_caserver = '../certs/ca_cert.pem'
 
 def verify_server_info(passfrase:str):
-   # Check if the file exists
+  # Check if the file exists
   if os.path.exists(file_path_pkserver) and os.path.exists(file_path_caserver):
-     pk_server, ca_server = load_ca(passfrase)
+    pk_server, ca_server = load_ca(passfrase)
   else:
-     pk_server, ca_server = create_ca(passfrase)
+    pk_server, ca_server = create_ca(passfrase)
   return pk_server, ca_server
 
 def create_ca(passphrase:str) :
@@ -25,8 +28,8 @@ def create_ca(passphrase:str) :
   server_pk = ec.generate_private_key(
     ec.SECP256R1()
   )
-   
-   #guardar no disco em ca_pkey.pem
+  
+  #guardar no disco em ca_pkey.pem
   with open(file_path_pkserver, "wb") as f:
       f.write(server_pk.private_bytes(
         encoding=serialization.Encoding.PEM,
@@ -35,33 +38,33 @@ def create_ca(passphrase:str) :
       ))
 
   subject = issuer = x509.Name([
-     #atributos de quem nos somos
-     x509.NameAttribute(NameOID.COMMON_NAME, "server_ssi"),
-     x509.NameAttribute(NameOID.ORGANIZATION_NAME, "SSI_G22")
+    #atributos de quem nos somos
+    x509.NameAttribute(NameOID.COMMON_NAME, "server_ssi"),
+    x509.NameAttribute(NameOID.ORGANIZATION_NAME, "SSI_G22")
   ])
 
   #criar o csr
   server_ca = x509.CertificateBuilder().subject_name(
-     subject
-     ).issuer_name(
+    subject
+    ).issuer_name(
         issuer
-     ).public_key(
+    ).public_key(
         server_pk.public_key()
-     ).serial_number(
+    ).serial_number(
         x509.random_serial_number()
-     ).not_valid_before(
-    datetime.datetime.now(datetime.timezone.utc)
-     ).not_valid_after(
-      # Our certificate will be valid for ~6 months
-      datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365*0.5)
+    ).not_valid_before(
+        datetime.datetime.now(datetime.timezone.utc)
+    ).not_valid_after(
+        # Our certificate will be valid for ~6 months
+        datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365*0.5)
     ).add_extension(
         x509.BasicConstraints(ca=True, path_length=None),
         critical=False,
-     ).sign(server_pk, hashes.SHA256())
+    ).sign(server_pk, hashes.SHA256())
 
   #guardar o certeficado no disco
   with open(file_path_caserver, "wb") as f:
-     f.write(server_ca.public_bytes(serialization.Encoding.PEM))
+      f.write(server_ca.public_bytes(serialization.Encoding.PEM))
   
   return server_pk, server_ca
 
@@ -72,7 +75,7 @@ def create_ca(passphrase:str) :
 def load_ca(passphrase:str) :
     with open(file_path_pkserver, "rb") as f:
       server_pk = f.read()
-   
+  
       try:
         private_key_server = load_pem_private_key(server_pk, password=passphrase.encode("utf-8"))
       except ValueError:
@@ -116,5 +119,5 @@ def create_client_certificate(username, public_key, server_pk, ca_cert):
   
   return client_ca
 
-#def verify_existing_client(username, password):
-   
+
+

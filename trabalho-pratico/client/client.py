@@ -5,9 +5,6 @@ import crypto_client
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
-import cryptography
-print("Versão:", cryptography.__version__)
-print("Caminho:", cryptography.__file__)
 import os
 import getpass
 import json
@@ -28,16 +25,42 @@ import json
 HOST = "127.0.0.1"
 PORT = 9000
 
+#Como agora as mensagens sao todas em json, o receive_loop foi alterado
 
-def receive_loop(sock: socket.socket) -> None:
+#NOTAS: o CLIENTE PODE SERVER 3 TYPES DE 
+    # resposta_cert -> depois de dizer que quer falar com alguem é fieto o pedido do certificado e o server manda a respota
+    # convite -> quando alguem diz que quer falar com o cliente
+    # chat_msg -> mensagem normal VER MELHOR ESTA
+
+def receive_loop(sock: socket.socket, derived_session_key) -> None:
     print("\n Cliente entrou no recieve loop")
     while True:
         try:
-            data = sock.recv(1024)
-            if not data:
-                print("\n Servidor encerrou a ligação.")
-                break
-            print(f"\n{data.decode().strip()}")
+            bytes_cifrados_server = sock.recv(4096)
+            bytes_limpos_server = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados_server)
+            dados_server = json.loads(bytes_limpos_server.decode("utf-8"))
+            if dados_server["type"]== "resposta_cert":
+                #O server mandou o certificado do outro cliente
+                if dados_server["status"] == "sucesso":
+                    print("\n certificado recebido. A proceder para verificação...")
+                    #função que verifica o certificado do outro cliente
+                    certificado_validado = crypto_client.verify_other_client_certificate(dados_server["certificado"] )
+                    if certificado_validado:
+                        print("Podem começar a conversa")
+                else:
+                    print(f"\n ERRO: {dados_server['mensagem']}")
+                
+            elif dados_server["type"] == "convite":
+                print(f"O {dados_server['from_username']} quer falar consigo!")
+                #funcao para pedir automaticamente o certificado do from_username
+                crypto_client.ask_for_other_client_server(dados_server['from_username'],derived_session_key,sock)
+            
+            elif dados_server["type"] == "chat_msg":
+                # Recebeste uma mensagem de chat
+                print(f"\n[{dados_server['from']}]: {dados_server['mensagem']}")
+
+                # print("\n Servidor encerrou a ligação.")
+                # break
         except OSError:
             break
 
@@ -76,7 +99,7 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
 
     bytes_para_enviar = json.dumps(dados).encode("utf-8")
     sock.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
-# estou aqui neste momento
+    # estou aqui neste momento
     # receber a resposta
     resposta_cifrada = sock.recv(4096)
     resposta_limpa = crypto_utils.decrypt_message(derived_session_key, resposta_cifrada)
@@ -85,15 +108,11 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
     if resposta_json.get("status") == "sucesso":
         print("Registo efetuado e certificado recebido!")
         
-        # 1. Tirar a string base64 do dicionário
-        cert_b64_string = resposta_json.get("certeficado")
+        cert_b64_string = resposta_json.get("certificado")
         
-        # 2. Transformar de volta em bytes puros
         cert_bytes = base64.b64decode(cert_b64_string)
 
-        # 3. Guardar no ficheiro
         with open(file_path_ca, "wb") as f:
-            # Como já são os bytes do PEM, podes escrever diretamente
             f.write(cert_bytes) 
             
     else:
@@ -101,14 +120,6 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
         print("A desligar...")
         sys.exit(1)
 
-    # #receber o certificado
-    # certificado_cifrado = sock.recv(4096)
-    # certificado_clean = crypto_utils.decrypt_message(derived_session_key, certificado_cifrado)
-    # print("O certificado foi recebido")
-
-    # #guardar o certificado
-    # with open(file_path_ca, "wb") as f:
-    #     f.write((x509.load_pem_x509_certificate(certificado_clean)).public_bytes(serialization.Encoding.PEM))
 
 def login(sock, derived_session_key):
     username = input("Insira o seu username: ")
@@ -130,11 +141,11 @@ def login(sock, derived_session_key):
 
     if resposta_json.get("status") == "sucesso":
         print("\nLogin efetuado com sucesso!")
-        return # Sai da função e deixa o programa avançar para o chat
+        return 
     else:
         print(f"\nErro no Login: {resposta_json.get('mensagem')}")
         print("A desligar...")
-        sys.exit(1) # Fecha o cliente imediatamente
+        sys.exit(1) # Fecha o cliente imediatamente para prevenir
 
 
 
@@ -187,15 +198,49 @@ def main() -> None:
     else:
         create_new_account_client(sock, derived_session_key)
 
-
-    recv_thread = threading.Thread(target=receive_loop, args=(sock,), daemon=True)
+    #O RECEIVE LOOP ESTA AQUI
+    recv_thread = threading.Thread(target=receive_loop, args=(sock,derived_session_key, ), daemon=True)
     recv_thread.start()
 
+    print("Caso pretenda falar com alguem escreva 'Falar [nome]' caso contrario, espere até ser contactado/a  \n")
     try:
         while True:
             msg = input("> ")
-            if msg:
-                sock.sendall(msg.encode())
+
+            if not msg:
+                continue
+
+                #Vai buscar o que vem a seguir ao espaço depois de Falar que 
+                #deve ser o nome da pessoa
+            if msg.startswith("Falar "):
+                partes = msg.split(" ")
+                if len(partes) > 1 and partes[1] != "":
+                    target_user = partes[1]
+                    crypto_client.ask_for_other_client_server(target_user, derived_session_key, sock)
+                else:
+                    print("Tem de inserir um nome! Ex: Falar Alice")
+
+                #O bob quer falar com a alice e primeiro precisa que o server
+                #lhe dê o certificado da alice para ele depois quando estiver a
+                #falar com ela poder verificar que é mesmo a alice e assim
+
+                #criar o dicionario do pedido
+                crypto_client.ask_for_other_client_server(target_user,derived_session_key, sock)
+            
+            else:
+                #Se nao quer falar com ningem vou assumir que esta a falar com alguem
+                #VER MELHOR ISTO SE É ASSIM
+                #NESTE MOMENTO ESTE ELSE VAI ENVIAR A MENSAGEM AO SERVER COM A DERIVED_SESSION_KEY 
+                # QUE FOI CRIADA ENTRE O SERVER E O CLIENTE, NO ENTANTO NÃO É SUPSOTO SER ISTO QUE SE FAZ ACHO EU
+                # AQUI DEVIA SER A PARTE DE FALAR COM A ALICE. 
+
+                msg_to_send_other_client = {
+                                    "type": "chat_msg",
+                                    "texto": msg
+                                }
+                bytes_para_enviar = json.dumps(msg_to_send_other_client).encode("utf-8")
+                sock.sendall(crypto_utils.encrypt_message(derived_session_key, bytes_para_enviar))
+
     except (KeyboardInterrupt, EOFError):
         print("\nDesligado.")
     finally:

@@ -47,7 +47,7 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     with clients_lock:
         clients.append((conn, addr))
 
-    #enviar o certeficado do server ao client
+    #enviar o certificado do server ao client
     # enviar tambem a publickey que é para eles estabelecerem um difie helman?
     conn.sendall(server_ca.public_bytes(serialization.Encoding.PEM))
 
@@ -86,14 +86,26 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
 
     try:
         while True:
-            data = conn.recv(1024)
-            if not data:
+            bytes_cifrados = conn.recv(4096)
+            if not bytes_cifrados:
                 break
-            message = data.decode().strip()
-            print(f"[{addr}] {message}")
-            broadcast(message, addr)
+            bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
+            dados_client = json.loads(bytes_limpos.decode("utf-8"))
+
+            if dados_client["type"] == "get_cert":
+                target_user = dados_client["target_user"]
+                print(f"[{addr}] pediu o certificado de {target_user}...")
+                get_client_certificate(conn,target_user, derived_session_key)
+
+            elif dados_client["type"] == "chat_msg":
+                # O cliente enviou uma mensagem de chat normal
+                print(f"[{addr}] enviou uma mensagem de chat.")
+                
+                
     except ConnectionResetError:
         pass
+    except Exception as e:
+        print(f"Erro na ligação com {addr}: {e}")
     finally:
         with clients_lock:
             clients[:] = [(s, a) for s, a in clients if a != addr]
@@ -117,14 +129,12 @@ def handle_login(dados, conn, derived_session_key):
             "status": "sucesso"
         }
         login = True
-        print("SUCESSOOOOOOOO")
     else:
         dados_resposta = {
             "status": "erro",
             "mensagem": "Username ou Password inválidos"
         }
         login = False
-        print("EROOOO")
     
     bytes_para_enviar = json.dumps(dados_resposta).encode("utf-8")
     conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
@@ -138,7 +148,6 @@ def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
         dados_resposta = {
             "status": "erro"
         }
-        print("ERROOOOOOOOOOOOOOO")
         register = False
     else:
         client_cert = ca.create_client_certificate(dados["username"], load_pem_public_key(dados["public_key"].encode("utf-8")), server_pk, server_ca)
@@ -148,19 +157,36 @@ def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
 
         dados_resposta = {
             "status": "sucesso",
-            "certeficado":  base64.b64encode(client_cert_bytes).decode("utf-8")
+            "certificado":  base64.b64encode(client_cert_bytes).decode("utf-8")
         }
         register = True
 
-        print("Certeficado vai ser enviado ao cliente")
+        print("certificado vai ser enviado ao cliente")
 
-        #Enviar certeficado ao client
+        #Enviar certificado ao client
         # conn.sendall(crypto_utils.encrypt_message(derived_session_key, dados_resposta))
     bytes_para_enviar = json.dumps(dados_resposta).encode("utf-8")
     conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
     return register
     
 
+def get_client_certificate(conn, username, derived_session_key):
+    client_cert = user_story.get_other_client_certificate(username)
+    if client_cert :
+        resposta = {
+            "type": "resposta_cert", 
+            "status": "sucesso", 
+            "certificado": client_cert
+        }
+    else:
+        resposta = {
+            "type": "resposta_cert", 
+            "status": "erro", 
+            "mensagem": "Utilizador não encontrado"
+        }
+
+    bytes_para_enviar = json.dumps(resposta).encode("utf-8")
+    conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
 
 
 

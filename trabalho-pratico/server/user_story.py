@@ -52,12 +52,14 @@ def register_client(username, password, client_cert):
 
 
 def verify_user_info(username, password):
-
   if user_exists(username):
     user_info = get_user(username)
+    #O verify quer as coisas em bytes
+    salt_em_bytes = base64.b64decode(user_info["salt"])
+    password_guardada_em_bytes = base64.b64decode(user_info["password"])
 
-    kdf = cryptography.Argon2id(
-      salt=user_info["salt"],
+    kdf = Argon2id(
+      salt=salt_em_bytes,  
       length=32,
       iterations=1,
       lanes=4,
@@ -65,7 +67,12 @@ def verify_user_info(username, password):
       ad=None,
       secret=None,
     )
-    return kdf.verify(password, user_info["password"])
+    
+    try:
+      kdf.verify(password.encode('utf-8'), password_guardada_em_bytes)
+      return True
+    except cryptography.exceptions.InvalidKey:
+      return False
   else:
     return False
 
@@ -97,17 +104,10 @@ def user_exists(username):
 
 
 
-#salt = os.urandom(16)
+def get_other_client_certificate(username):
+  if user_exists(username):
+    user_info = get_user(username)
+    return user_info["certificate"]
+  else:
+    return None
 
-    # kdf = cryptography.Argon2id(
-    # salt=salt,
-    # length=32,
-    # iterations=1,
-    # lanes=4,
-    # memory_cost=64 * 1024,
-    # ad=None,
-    # secret=None,
-    # )
-
-    # password_hashed = kdf.derive(password)
-    # password_hashed_kdf = salt+password_hashed
