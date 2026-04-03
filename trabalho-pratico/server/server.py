@@ -28,24 +28,15 @@ from common import crypto_utils
 HOST = "127.0.0.1"
 PORT = 9000
 
-clients: list[tuple[socket.socket, str]] = []
+
+clients: dict[str, tuple[socket.socket, bytes]] = {}
 clients_lock = threading.Lock()
 
 
-def broadcast(message: str, sender_addr: str) -> None:
-    with clients_lock:
-        for client_sock, addr in clients:
-            if addr != sender_addr:
-                try:
-                    client_sock.sendall(f"[{sender_addr}] {message}".encode())
-                except OSError:
-                    pass
 
 
 def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     print(f" Cliente ligado: {addr}")
-    with clients_lock:
-        clients.append((conn, addr))
 
     #enviar o certificado do server ao client
     # enviar tambem a publickey que é para eles estabelecerem um difie helman?
@@ -56,7 +47,7 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     public_key_client = load_pem_public_key(public_key_client_bytes);
     print("Public key do CLIENT recebida")
 
-    #estabelecer ligação segura entre o cliente e o servidor com chaves temproarias
+    #estabelecer ligação segura entre o cliente e o servidor com chaves temporarias
     temporary_priv_key, temporary_publi_key = crypto_utils.create_keys()
     print("Foram criadas private e public keys temporarias no SERVER")
     endoded_publi_key = temporary_publi_key.public_bytes(
@@ -74,16 +65,19 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,bytes_recebidos_cifrados)
     
     dados = json.loads(bytes_decifrados.decode("utf-8"))
-    print(dados)
 
     authenticated_sucess = handle_register_or_login(dados, conn, derived_session_key, server_pk, server_ca)
-
+    print(dados)
+    username = dados["username"]
     #Estamos aqui a dar um return para enviar o cleinte embora 
     # caso ele não tenha sido autenticado com sucesso para nao
     # chegar ao try
     if not authenticated_sucess:
         return
 
+
+    with clients_lock:
+        clients[username] = (conn, derived_session_key)
     try:
         while True:
             bytes_cifrados = conn.recv(4096)
@@ -91,24 +85,28 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
                 break
             bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
             dados_client = json.loads(bytes_limpos.decode("utf-8"))
+            target_user = dados_client["target_user"]
 
             if dados_client["type"] == "get_cert":
-                target_user = dados_client["target_user"]
                 print(f"[{addr}] pediu o certificado de {target_user}...")
                 get_client_certificate(conn,target_user, derived_session_key)
+            else :
+                with clients_lock:
+                    destino = clients.get(target_user)
+                if destino is None:
+                    print("O user n está disponivel")
+                    return
+                conn_target,derived_session_key_target = destino
+                mensagem_reencaminhado = {**dados_client, "from_username": username}
+                send_message(conn_target, derived_session_key_target, mensagem_reencaminhado)
 
-            elif dados_client["type"] == "chat_msg":
-                # O cliente enviou uma mensagem de chat normal
-                print(f"[{addr}] enviou uma mensagem de chat.")
-                
-                
     except ConnectionResetError:
         pass
     except Exception as e:
         print(f"Erro na ligação com {addr}: {e}")
     finally:
         with clients_lock:
-            clients[:] = [(s, a) for s, a in clients if a != addr]
+            clients.pop(username, None)
         conn.close()
         print(f" Cliente desligado: {addr}")
 
@@ -170,13 +168,14 @@ def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
     return register
     
 
-def get_client_certificate(conn, username, derived_session_key):
-    client_cert = user_story.get_other_client_certificate(username)
+def get_client_certificate(conn, target_user, derived_session_key):
+    client_cert = user_story.get_other_client_certificate(target_user)
     if client_cert :
         resposta = {
             "type": "resposta_cert", 
             "status": "sucesso", 
-            "certificado": client_cert
+            "certificado": client_cert,
+            "target_user": target_user
         }
     else:
         resposta = {
@@ -188,6 +187,9 @@ def get_client_certificate(conn, username, derived_session_key):
     bytes_para_enviar = json.dumps(resposta).encode("utf-8")
     conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
 
+def send_message(conn_target, derived_session_key_target, dados_client):
+    bytes_para_enviar = json.dumps(dados_client).encode("utf-8")
+    conn_target.sendall(crypto_utils.encrypt_message(derived_session_key_target, bytes_para_enviar))
 
 
 def main() -> None:

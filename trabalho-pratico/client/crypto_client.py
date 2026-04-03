@@ -32,7 +32,7 @@ def verify_server_certificate(ca_server_sent):
   server_public_original = cert_server_original.public_key()
 
   try:
-    #assinatura, dados, algoritmo de comapracao
+    #assinatura, dados, algoritmo de comparacao
     server_public_original.verify(ca_server_sent.signature ,ca_server_sent.tbs_certificate_bytes ,ec.ECDSA(hashes.SHA256()))
     return True
   except InvalidSignature:

@@ -19,11 +19,12 @@ sys.path.append(parent_dir)
 # 4. Importa o módulo partilhado
 from common import crypto_utils
 
-import json
 
 
 HOST = "127.0.0.1"
 PORT = 9000
+CYAN = "\033[96m"
+RESET = "\033[0m"
 
 #Como agora as mensagens sao todas em json, o receive_loop foi alterado
 
@@ -32,39 +33,45 @@ PORT = 9000
     # convite -> quando alguem diz que quer falar com o cliente
     # chat_msg -> mensagem normal VER MELHOR ESTA
 
-def receive_loop(sock: socket.socket, derived_session_key) -> None:
-    print("\n Cliente entrou no recieve loop")
+def receive_loop(sock: socket.socket, derived_session_key, talking_with) -> None:
+    print("\n Cliente entrou no receive loop")
     while True:
         try:
             bytes_cifrados_server = sock.recv(4096)
             bytes_limpos_server = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados_server)
             dados_server = json.loads(bytes_limpos_server.decode("utf-8"))
-            if dados_server["type"]== "resposta_cert":
-                #O server mandou o certificado do outro cliente
+            if dados_server["type"] == "resposta_cert":
                 if dados_server["status"] == "sucesso":
                     print("\n certificado recebido. A proceder para verificação...")
-                    #função que verifica o certificado do outro cliente
-                    certificado_validado = crypto_client.verify_other_client_certificate(dados_server["certificado"] )
+                    certificado_validado = crypto_client.verify_other_client_certificate(dados_server["certificado"])
                     if certificado_validado:
-                        print("Podem começar a conversa")
+                        if talking_with[0] is None:
+                            talking_with[0] = dados_server["target_user"]
+                            convite = {
+                                "type": "convite",
+                                "target_user": dados_server["target_user"]
+                            }
+                            bytes_convite = json.dumps(convite).encode("utf-8")
+                            sock.sendall(crypto_utils.encrypt_message(derived_session_key, bytes_convite))
+                            print("> ", end="", flush=True)
+                        else:
+                            print(f"\n Pronto para conversar com {talking_with[0]}")
+                            print("> ", end="", flush=True) 
                 else:
                     print(f"\n ERRO: {dados_server['mensagem']}")
-                
-            elif dados_server["type"] == "convite":
-                print(f"O {dados_server['from_username']} quer falar consigo!")
-                #funcao para pedir automaticamente o certificado do from_username
-                crypto_client.ask_for_other_client_server(dados_server['from_username'],derived_session_key,sock)
-            
-            elif dados_server["type"] == "chat_msg":
-                # Recebeste uma mensagem de chat
-                print(f"\n[{dados_server['from']}]: {dados_server['mensagem']}")
 
-                # print("\n Servidor encerrou a ligação.")
-                # break
+            elif dados_server["type"] == "convite":
+                from_username = dados_server['from_username']
+                print(f"O {from_username} quer falar consigo!")
+                talking_with[0] = from_username
+                crypto_client.ask_for_other_client_server(from_username, derived_session_key, sock)
+
+            elif dados_server["type"] == "chat_msg":
+                print(f"\n{CYAN}[{dados_server['from_username']}]: {dados_server['mensagem']}{RESET}")
+                print("> ", end="", flush=True)
+
         except OSError:
             break
-
-
 
 
 def create_new_account_client(sock: socket.socket, derived_session_key):
@@ -121,6 +128,7 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
         sys.exit(1)
 
 
+
 def login(sock, derived_session_key):
     username = input("Insira o seu username: ")
 
@@ -141,7 +149,7 @@ def login(sock, derived_session_key):
 
     if resposta_json.get("status") == "sucesso":
         print("\nLogin efetuado com sucesso!")
-        return 
+        return
     else:
         print(f"\nErro no Login: {resposta_json.get('mensagem')}")
         print("A desligar...")
@@ -151,6 +159,7 @@ def login(sock, derived_session_key):
 
 def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    talking_with = [None] 
     try:
         sock.connect((HOST, PORT))
     except ConnectionRefusedError:
@@ -165,7 +174,7 @@ def main() -> None:
     crypto_client.verify_server_certificate(cert_server_sent)
     print("\n O server é confiavél")
 
-    #estabelecer ligação segura entre o cliente e o servidor com chaves temproarias
+    #estabelecer ligação segura entre o cliente e o servidor com chaves temporarias
     temporary_priv_key, temporary_publi_key = crypto_utils.create_keys()
     print("Foram criadas private e public keys temporarias no CLIENTE")
     endoded_publi_key = temporary_publi_key.public_bytes(
@@ -177,7 +186,7 @@ def main() -> None:
 
     #recever chave publica do server 
     public_key_server_bytes = sock.recv(4096)
-    public_key_server = load_pem_public_key(public_key_server_bytes);
+    public_key_server = load_pem_public_key(public_key_server_bytes)
     print("CLIENTE: Public key do SERVER recebida")
 
     #calcular a derived_session_key
@@ -199,8 +208,9 @@ def main() -> None:
         create_new_account_client(sock, derived_session_key)
 
     #O RECEIVE LOOP ESTA AQUI
-    recv_thread = threading.Thread(target=receive_loop, args=(sock,derived_session_key, ), daemon=True)
+    recv_thread = threading.Thread(target=receive_loop, args=(sock,derived_session_key,talking_with ), daemon=True)
     recv_thread.start()
+
 
     print("Caso pretenda falar com alguem escreva 'Falar [nome]' caso contrario, espere até ser contactado/a  \n")
     try:
@@ -222,24 +232,26 @@ def main() -> None:
 
                 #O bob quer falar com a alice e primeiro precisa que o server
                 #lhe dê o certificado da alice para ele depois quando estiver a
-                #falar com ela poder verificar que é mesmo a alice e assim
+                #falar com ela poder verificar que é mesmo a alice
 
                 #criar o dicionario do pedido
-                crypto_client.ask_for_other_client_server(target_user,derived_session_key, sock)
+                # crypto_client.ask_for_other_client_server(target_user,derived_session_key, sock)
             
             else:
-                #Se nao quer falar com ningem vou assumir que esta a falar com alguem
+                #Se nao quer falar com ninguem vou assumir que esta a falar com alguem
                 #VER MELHOR ISTO SE É ASSIM
                 #NESTE MOMENTO ESTE ELSE VAI ENVIAR A MENSAGEM AO SERVER COM A DERIVED_SESSION_KEY 
                 # QUE FOI CRIADA ENTRE O SERVER E O CLIENTE, NO ENTANTO NÃO É SUPSOTO SER ISTO QUE SE FAZ ACHO EU
                 # AQUI DEVIA SER A PARTE DE FALAR COM A ALICE. 
 
-                msg_to_send_other_client = {
+                if talking_with[0] is not None:
+                    msg_to_send_other_client = {
                                     "type": "chat_msg",
-                                    "texto": msg
+                                    "target_user":talking_with[0],
+                                    "mensagem": msg
                                 }
-                bytes_para_enviar = json.dumps(msg_to_send_other_client).encode("utf-8")
-                sock.sendall(crypto_utils.encrypt_message(derived_session_key, bytes_para_enviar))
+                    bytes_para_enviar = json.dumps(msg_to_send_other_client).encode("utf-8")
+                    sock.sendall(crypto_utils.encrypt_message(derived_session_key, bytes_para_enviar))
 
     except (KeyboardInterrupt, EOFError):
         print("\nDesligado.")
