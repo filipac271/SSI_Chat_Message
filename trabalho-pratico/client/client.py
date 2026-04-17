@@ -5,9 +5,9 @@ import crypto_client
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
+from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 import os
 import getpass
-import json
 import base64
 
 # 1. Pega no caminho absoluto da pasta 'server'
@@ -67,54 +67,73 @@ def receive_loop(sock: socket.socket, derived_session_key) -> None:
 
 
 
+def hash_password(password: str, salt: bytes) -> bytes:
+    """Faz Argon2id da password com o salt recebido do servidor."""
+    kdf = Argon2id(
+        salt=salt,
+        length=32,
+        iterations=1,
+        lanes=4,
+        memory_cost=64 * 1024,
+        ad=None,
+        secret=None,
+    )
+    return kdf.derive(password.encode("utf-8"))
+
+
 def create_new_account_client(sock: socket.socket, derived_session_key):
     username = input("Insira o seu username: ")
 
     file_path = f"../certs/pk_{username}.pem"
     file_path_ca = f"../certs/ca_{username}.pem"
 
-
     password = getpass.getpass(prompt='Insira a sua password: ')
 
-    #criar as keys definitivas
+    # criar as keys definitivas
     private_key_client_definitiva, public_key_client_definitiva = crypto_utils.create_keys()
-    #Guardar a private key numa pasta porque é a defenitiva entao queremos que se mantenha essa
     with open(file_path, "wb") as f:
         f.write(private_key_client_definitiva.private_bytes(
-        encoding=serialization.Encoding.PEM,
-        format=serialization.PrivateFormat.TraditionalOpenSSL,
-        encryption_algorithm=serialization.BestAvailableEncryption(password.encode("utf-8")),
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PrivateFormat.TraditionalOpenSSL,
+            encryption_algorithm=serialization.BestAvailableEncryption(password.encode("utf-8")),
         ))
 
-    #Dados necessários para o server fazer o certificado
+    # Enviar pedido de registo com username e public key sem password
     dados = {
         "type": "register",
         "username": username,
-        "password":password,
         "public_key": public_key_client_definitiva.public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo
         ).decode("utf-8")
     }
+    sock.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados).encode("utf-8")))
 
-    bytes_para_enviar = json.dumps(dados).encode("utf-8")
-    sock.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
-    # estou aqui neste momento
-    # receber a resposta
+    # Receber o salt gerado pelo servidor
     resposta_cifrada = sock.recv(4096)
-    resposta_limpa = crypto_utils.decrypt_message(derived_session_key, resposta_cifrada)
-    resposta_json = json.loads(resposta_limpa.decode("utf-8"))
+    resposta_salt = json.loads(crypto_utils.decrypt_message(derived_session_key, resposta_cifrada).decode("utf-8"))
+
+    if resposta_salt.get("status") != "ok":
+        print(f"\nErro no Registo: {resposta_salt.get('mensagem', 'erro desconhecido')}")
+        print("A desligar...")
+        sys.exit(1)
+
+    salt = base64.b64decode(resposta_salt["salt"])
+
+    # hash da password com o salt e enviar ao servidor
+    password_hash = hash_password(password, salt)
+    dados_hash = {"password_hash": base64.b64encode(password_hash).decode("utf-8")}
+    sock.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados_hash).encode("utf-8")))
+
+    # Receber certificado
+    resposta_cifrada = sock.recv(4096)
+    resposta_json = json.loads(crypto_utils.decrypt_message(derived_session_key, resposta_cifrada).decode("utf-8"))
 
     if resposta_json.get("status") == "sucesso":
         print("Registo efetuado e certificado recebido!")
-        
-        cert_b64_string = resposta_json.get("certificado")
-        
-        cert_bytes = base64.b64decode(cert_b64_string)
-
+        cert_bytes = base64.b64decode(resposta_json.get("certificado"))
         with open(file_path_ca, "wb") as f:
-            f.write(cert_bytes) 
-            
+            f.write(cert_bytes)
     else:
         print("\nErro no Registo: O username já existe ou ocorreu um erro.")
         print("A desligar...")
@@ -123,29 +142,38 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
 
 def login(sock, derived_session_key):
     username = input("Insira o seu username: ")
-
     password = getpass.getpass(prompt='Insira a sua password: ')
-    
-    dados_login ={
-        "type": "login",
-        "username": username,
-        "password": password,
-    }
 
-    bytes_para_verificar = json.dumps(dados_login).encode("utf-8")
-    sock.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_verificar))
+    # Enviar pedido de login  só com username sem password
+    dados_login = {"type": "login", "username": username}
+    sock.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados_login).encode("utf-8")))
+
+    # Receber o salt guardado 
+    resposta_cifrada = sock.recv(1024)
+    resposta_salt = json.loads(crypto_utils.decrypt_message(derived_session_key, resposta_cifrada).decode("utf-8"))
+
+    if resposta_salt.get("status") != "ok":
+        print(f"\nErro no Login: {resposta_salt.get('mensagem')}")
+        print("A desligar...")
+        sys.exit(1)
+
+    salt = base64.b64decode(resposta_salt["salt"])
+
+    # hash da password com o salt e enviar ao servidor
+    password_hash = hash_password(password, salt)
+    dados_hash = {"password_hash": base64.b64encode(password_hash).decode("utf-8")}
+    sock.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados_hash).encode("utf-8")))
 
     resposta_cifrada = sock.recv(1024)
-    resposta_limpa = crypto_utils.decrypt_message(derived_session_key, resposta_cifrada)
-    resposta_json = json.loads(resposta_limpa.decode("utf-8"))
+    resposta_json = json.loads(crypto_utils.decrypt_message(derived_session_key, resposta_cifrada).decode("utf-8"))
 
     if resposta_json.get("status") == "sucesso":
         print("\nLogin efetuado com sucesso!")
-        return 
+        return
     else:
         print(f"\nErro no Login: {resposta_json.get('mensagem')}")
         print("A desligar...")
-        sys.exit(1) # Fecha o cliente imediatamente para prevenir
+        sys.exit(1)
 
 
 
