@@ -1,38 +1,95 @@
+import base64
+import json
 import os
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, rsa, padding
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-def create_keys():
-  private_key = ec.generate_private_key(
-    ec.SECP256R1()
-  )
-  public_key = private_key.public_key()
 
-  return private_key, public_key
+def create_ec_keys():
+    private_key = ec.generate_private_key(ec.SECP256R1())
+    public_key = private_key.public_key()
+    return private_key, public_key
 
 
-def compute_session_key(private_key, peer_public_key):
-  shared_key = private_key.exchange(ec.ECDH(), peer_public_key)
-  derived_key = HKDF(
-      algorithm=hashes.SHA256(),
-      length=32,
-      salt=None,
-      info=b'',
-  ).derive(shared_key)
-  return derived_key
+def derive_shared_key(private_key, peer_public_key):
+    shared_key = private_key.exchange(ec.ECDH(), peer_public_key)
 
-def encrypt_message(key, message):
-  aesgcm = AESGCM(key)
-  nonce = os.urandom(12)
-  cyphered_message = aesgcm.encrypt(nonce, message, None)
-  final_message = nonce + cyphered_message
-  return final_message
+    derived_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b'ecdh-session-key',
+    ).derive(shared_key)
 
-def decrypt_message(key, ciphertext):
-  aesgcm = AESGCM(key)
-  nonce = ciphertext[:12]
-  cyphered_message = ciphertext[12:]
-  clean_message = aesgcm.decrypt(nonce, cyphered_message, None)
-  return clean_message
+    return derived_key
+
+
+def derive_shared_key_from_encoded_public_key(private_key, peer_public_key_b64):
+    peer_key_bytes = base64.b64decode(peer_public_key_b64)
+    peer_key = load_pem_public_key(peer_key_bytes)
+    return derive_shared_key(private_key, peer_key)
+
+
+def create_rsa_keys():
+    private_key = rsa.generate_private_key(
+        public_exponent=65537,
+        key_size=2048
+    )
+    public_key = private_key.public_key()
+    return private_key, public_key
+
+
+def encrypt_message(key, message: bytes):
+    aesgcm = AESGCM(key)
+    nonce = os.urandom(12)
+
+    ciphertext = aesgcm.encrypt(nonce, message, None)
+
+    return nonce + ciphertext
+
+
+def decrypt_message(key, ciphertext: bytes):
+    aesgcm = AESGCM(key)
+
+    nonce = ciphertext[:12]
+    real_ciphertext = ciphertext[12:]
+
+    return aesgcm.decrypt(nonce, real_ciphertext, None)
+
+
+def encrypt_json_message(key, dados: dict) -> bytes:
+    return encrypt_message(key, json.dumps(dados).encode("utf-8"))
+
+
+def decrypt_json_message(key, ciphertext: bytes) -> dict:
+    return json.loads(decrypt_message(key, ciphertext).decode("utf-8"))
+
+
+
+def encrypt_key(public_key, symmetric_key: bytes):
+    return public_key.encrypt(
+        symmetric_key,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+
+
+def decrypt_key(private_key, encrypted_key: bytes):
+    return private_key.decrypt(
+        encrypted_key,
+        padding.OAEP(
+            mgf=padding.MGF1(algorithm=hashes.SHA256()),
+            algorithm=hashes.SHA256(),
+            label=None
+        )
+    )
+
+
+def send_message_with_session_key(conn_target, derived_session_key_target, dados_client):
+    conn_target.sendall(encrypt_json_message(derived_session_key_target, dados_client))

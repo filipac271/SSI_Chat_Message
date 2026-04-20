@@ -1,5 +1,6 @@
 import os
 import hmac
+from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 import json
 import base64
@@ -25,7 +26,7 @@ def register_client(username, salt: bytes, password_hash: bytes, client_cert):
         "salt": base64.b64encode(salt).decode("utf-8"),
         "certificate": base64.b64encode((client_cert).public_bytes(serialization.Encoding.PEM)).decode("utf-8")
     }
-
+    #TODO: Encrypt and change the permissions 
     with open("../data/users.json", "w") as f:
       json.dump(users, f)
 
@@ -36,6 +37,9 @@ def get_salt(username) -> bytes | None:
     # Devolve o salt do utilizador para enviar ao cliente antes do login.
     if user_exists(username):
         user_info = get_user(username)
+        if not user_info:
+            return None
+
         return base64.b64decode(user_info["salt"])
     return None
 
@@ -45,6 +49,8 @@ def verify_user_info(username, password_hash: bytes) -> bool:
    
     if user_exists(username):
         user_info = get_user(username)
+        if not user_info:
+            return False
         password_guardada_em_bytes = base64.b64decode(user_info["password"])
         return hmac.compare_digest(password_hash, password_guardada_em_bytes)
     return False
@@ -62,25 +68,37 @@ def get_user(username):
 
 
 
+
 def user_exists(username):
-  if os.path.exists("../data/users.json"):
-      with open("../data/users.json", "r") as f:
-          users = json.load(f)
-  else:
-      users = {}
-      return False
+    path = "../data/users.json"
+    if os.path.exists(path):
+        with open(path, "r") as f:
+            try:
+                users = json.load(f)
+            except json.JSONDecodeError:
+                return False
+    else:
+        return False
 
-  if username in users:
-      return True
-  else:
-      return False
-
-
+    exists = username in users
+    return exists
 
 def get_other_client_certificate(username):
   if user_exists(username):
     user_info = get_user(username)
-    return user_info["certificate"]
+    if user_info:
+        return user_info["certificate"]
   else:
     return None
 
+
+def get_other_client_certificate_decoded(username):
+    if user_exists(username):
+        user_info = get_user(username)
+
+        if user_info and "certificate" in user_info:
+            cert_b64 = user_info["certificate"]
+            cert_bytes = base64.b64decode(cert_b64)
+            return x509.load_pem_x509_certificate(cert_bytes)
+
+    return None

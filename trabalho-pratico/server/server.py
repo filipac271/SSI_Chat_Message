@@ -1,6 +1,7 @@
 import socket
 import threading
 import getpass
+
 import ca 
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
@@ -9,6 +10,7 @@ import os
 import json
 import user_story
 import base64
+import server_utils
 
 # 1. Pega no caminho absoluto da pasta 'server'
 current_dir = os.path.dirname(os.path.abspath(__file__))
@@ -20,7 +22,7 @@ parent_dir = os.path.dirname(current_dir)
 sys.path.append(parent_dir)
 
 # 4. Importa o módulo partilhado
-from common import crypto_utils
+from common import crypto_utils, p2p_utils
 
 
 
@@ -28,73 +30,110 @@ from common import crypto_utils
 HOST = "127.0.0.1"
 PORT = 9000
 
-clients: list[tuple[socket.socket, str]] = []
+
+clients: dict[str, tuple[socket.socket, bytes, str]] = {}
 clients_lock = threading.Lock()
 
 
-def broadcast(message: str, sender_addr: str) -> None:
+
+def send_to_online_user(username: str, dados: dict) -> bool:
     with clients_lock:
-        for client_sock, addr in clients:
-            if addr != sender_addr:
-                try:
-                    client_sock.sendall(f"[{sender_addr}] {message}".encode())
-                except OSError:
-                    pass
+        destino = clients.get(username)
+    if destino is None:
+        return False
+    conn_target, derived_session_key_target, _ = destino
+    crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, dados)
+    return True
+
+
+def is_user_online(username: str) -> bool:
+    with clients_lock:
+        return clients.get(username) is not None
 
 
 def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     print(f" Cliente ligado: {addr}")
-    with clients_lock:
-        clients.append((conn, addr))
-
+    username = ""
     try:
         #enviar o certificado do server ao client
         conn.sendall(server_ca.public_bytes(serialization.Encoding.PEM))
 
         #recever chave publica do cliente
-        public_key_client_bytes = conn.recv(4096)
-        public_key_client = load_pem_public_key(public_key_client_bytes);
+        temporary_public_key_client_bytes = conn.recv(4096)
+        temporary_public_key_client = load_pem_public_key(temporary_public_key_client_bytes)
         print("Public key do CLIENT recebida")
 
         #estabelecer ligação segura entre o cliente e o servidor com chaves temproarias
-        temporary_priv_key, temporary_publi_key = crypto_utils.create_keys()
+        temporary_priv_key, temporary_publi_key = crypto_utils.create_ec_keys()
         print("Foram criadas private e public keys temporarias no SERVER")
-        endoded_publi_key = temporary_publi_key.public_bytes(
+        encoded_publi_key = temporary_publi_key.public_bytes(
             encoding=serialization.Encoding.PEM,
             format=serialization.PublicFormat.SubjectPublicKeyInfo
         )
-        conn.sendall(endoded_publi_key)
+        conn.sendall(encoded_publi_key)
         print("SERVER: Public key enviada ")
 
         #calcular a derived_session_key
-        derived_session_key = crypto_utils.compute_session_key(temporary_priv_key,public_key_client)
+        derived_session_key = crypto_utils.derive_shared_key(temporary_priv_key,temporary_public_key_client)
 
-        bytes_recebidos_cifrados = conn.recv(4096)
-        bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,bytes_recebidos_cifrados)
+        login_bytes_recebidos_cifrados = conn.recv(4096)
+        login_bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,login_bytes_recebidos_cifrados)
 
-        dados = json.loads(bytes_decifrados.decode("utf-8"))
-        print(dados)
-
-        authenticated_sucess = handle_register_or_login(dados, conn, derived_session_key, server_pk, server_ca)
-
-        if not authenticated_sucess:
-            return
-
+        login_dados = json.loads(login_bytes_decifrados.decode("utf-8"))
+        username = login_dados.get("username", "")
+        #print(login_dados)
+        # auth_result:
+        # -1 -> erro (login/register falhou ou request inválido)
+        #  0 -> login com sucesso
+        #  1 -> register com sucesso
+        auth_result = handle_register_or_login(login_dados,conn,derived_session_key,
+                server_pk, server_ca
+        )
+        if auth_result == -1:
+            return 
+        
+        username = login_dados["username"]
+        if auth_result == 0 or auth_result == 1:
+            cert = user_story.get_other_client_certificate_decoded(username)
+            if not cert:
+                return None
+            public_key_bytes = cert.public_key().public_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+            public_key64 = base64.b64encode(public_key_bytes).decode("utf-8")        
+            
+        with clients_lock:
+            clients[username] = (conn, derived_session_key, public_key64)
         while True:
+            #TODO: fazer uma abstração que leia o numero de bytes primeiro para n ter 4kb hardcoded 
             bytes_cifrados = conn.recv(4096)
             if not bytes_cifrados:
                 break
             bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
             dados_client = json.loads(bytes_limpos.decode("utf-8"))
+            msg_type = dados_client.get("type")
+            if msg_type == "p2p_request":
+                p2p_utils.handle_p2p_request(username, dados_client, send_to_online_user, is_user_online)
+                continue
+            target_user = dados_client.get("target_user")
+            if not target_user:
+                crypto_utils.send_message_with_session_key(conn, derived_session_key, {"type": "erro", "mensagem": "target_user em falta"})
+                continue
+            with clients_lock:
+                destino = clients.get(target_user)
+            if destino is None:
+                print("O user n está disponivel")
+                continue
+            conn_target,derived_session_key_target,target_public_key_client64 = destino
 
-            if dados_client["type"] == "get_cert":
-                target_user = dados_client["target_user"]
+            if msg_type == "get_cert":
                 print(f"[{addr}] pediu o certificado de {target_user}...")
-                get_client_certificate(conn,target_user, derived_session_key)
-
-            elif dados_client["type"] == "chat_msg":
-                # O cliente enviou uma mensagem de chat normal
-                print(f"[{addr}] enviou uma mensagem de chat.")
+                server_utils.get_and_send_client_certificate_and_pk(conn,target_user, derived_session_key, target_public_key_client64)
+            else :
+                print(f"[{username}] mandou msg a {target_user}")
+                mensagem_reencaminhado = {**dados_client, "from_username": username}
+                crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, mensagem_reencaminhado)
 
     except ConnectionResetError:
         pass
@@ -102,110 +141,24 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
         print(f"Erro na ligação com {addr}: {e}")
     finally:
         with clients_lock:
-            clients[:] = [(s, a) for s, a in clients if a != addr]
+            clients.pop(username, None)
+        if username:
+            p2p_utils.remove_user_p2p_requests(username)
         conn.close()
         print(f" Cliente desligado: {addr}")
 
 
 def handle_register_or_login(dados, conn, derived_session_key, server_pk, server_ca):
-    if(dados["type"] == "login"):
-        return handle_login(dados,conn, derived_session_key)
-
-    elif(dados["type"] == "register"):
-        return handle_register(dados, conn, derived_session_key, server_pk, server_ca)
-
+    if dados["type"] == "login":
+        success = server_utils.handle_login(dados, conn, derived_session_key)
+        return 0 if success else -1
+    elif dados["type"] == "register":
+        success = server_utils.handle_register(dados, conn, derived_session_key, server_pk, server_ca)
+        return 1 if success else -1
     else:
-        return False
+        return -1
 
-
-#Como queremos mudar para o ser o server a mandar o salt ao client entao, a primeira coisa que o server vai fazer é
-#enviar o salt, depois o client cifra e manda a passwors cifrada e o server guarda tanto a password como o salt
-#cada vez que esse cliente quiser fazer login, então vai se buscar o salt e enviasse ao client
-# com o salt, o cliente manda a pass cifrada e o server compara essas cifras se forem iguais está okay
-def handle_login(dados, conn, derived_session_key):
-    username = dados["username"]
-
-    #Buscar o salt e enviar ao cliente
-    salt = user_story.get_salt(username)
-    if salt is None:
-        resposta_salt = {"status": "erro", "mensagem": "Username ou Password inválidos"}
-        conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(resposta_salt).encode("utf-8")))
-        return False
-
-    resposta_salt = {"status": "ok", "salt": base64.b64encode(salt).decode("utf-8")}
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(resposta_salt).encode("utf-8")))
-    print("Salt foi enviado ao client em Login")
-
-    # Receber o hash calculado pelo cliente com esse salt
-    bytes_cifrados = conn.recv(1024)
-    dados_hash = json.loads(crypto_utils.decrypt_message(derived_session_key, bytes_cifrados).decode("utf-8"))
-    password_hash = base64.b64decode(dados_hash["password_hash"])
-    print("Password hashead recebida")
-
-    if user_story.verify_user_info(username, password_hash):
-        dados_resposta = {"status": "sucesso"}
-        login = True
-    else:
-        dados_resposta = {"status": "erro", "mensagem": "Username ou Password inválidos"}
-        login = False
-
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados_resposta).encode("utf-8")))
-    return login
-
-
-
-def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
-    username = dados["username"]
-
-    if user_story.user_exists(username):
-        resposta_salt = {"status": "erro", "mensagem": "Username já existe"}
-        conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(resposta_salt).encode("utf-8")))
-        return False
-
-    #Gerar salt e enviar ao cliente
-    salt = user_story.generate_salt()
-    resposta_salt = {"status": "ok", "salt": base64.b64encode(salt).decode("utf-8")}
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(resposta_salt).encode("utf-8")))
-    print("O salt foi enviado ao client.\n")
-
-    # Receber o hash calculado pelo cliente com esse salt
-    bytes_cifrados = conn.recv(4096)
-    dados_hash = json.loads(crypto_utils.decrypt_message(derived_session_key, bytes_cifrados).decode("utf-8"))
-    password_hash = base64.b64decode(dados_hash["password_hash"])
-    print("Password do cliente recebida\n")
-
-    # Criar certificado e guardar utilizador
-    client_cert = ca.create_client_certificate(username, load_pem_public_key(dados["public_key"].encode("utf-8")), server_pk, server_ca)
-    user_story.register_client(username, salt, password_hash, client_cert)
-    print("A criar password\n")
-
-    client_cert_bytes = client_cert.public_bytes(serialization.Encoding.PEM)
-    dados_resposta = {
-        "status": "sucesso",
-        "certificado": base64.b64encode(client_cert_bytes).decode("utf-8")
-    }
-    print("certificado vai ser enviado ao cliente")
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key, json.dumps(dados_resposta).encode("utf-8")))
-    return True
-    
-
-def get_client_certificate(conn, username, derived_session_key):
-    client_cert = user_story.get_other_client_certificate(username)
-    if client_cert :
-        resposta = {
-            "type": "resposta_cert", 
-            "status": "sucesso", 
-            "certificado": client_cert
-        }
-    else:
-        resposta = {
-            "type": "resposta_cert", 
-            "status": "erro", 
-            "mensagem": "Utilizador não encontrado"
-        }
-
-    bytes_para_enviar = json.dumps(resposta).encode("utf-8")
-    conn.sendall(crypto_utils.encrypt_message(derived_session_key,bytes_para_enviar))
+   
 
 
 
@@ -232,10 +185,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-
-
-
-
-
-
-
