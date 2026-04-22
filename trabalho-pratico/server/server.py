@@ -51,111 +51,132 @@ def is_user_online(username: str) -> bool:
         return clients.get(username) is not None
 
 
+# Envia o certificado do servidor, troca chaves EC temporárias com o cliente
+# e devolve a derived_session_key que cifra toda a comunicação a seguir.
+def do_handshake(conn: socket.socket, server_ca) -> bytes:
+    #enviar o certificado do server ao client
+    conn.sendall(server_ca.public_bytes(serialization.Encoding.PEM))
+
+    #receber chave publica do cliente
+    temporary_public_key_client_bytes = conn.recv(4096)
+    temporary_public_key_client = load_pem_public_key(temporary_public_key_client_bytes)
+    print("Public key do CLIENT recebida")
+
+    #estabelecer ligação segura entre o cliente e o servidor com chaves temporarias
+    temporary_priv_key, temporary_public_key = crypto_utils.create_ec_keys()
+    print("Foram criadas private e public keys temporarias no SERVER")
+    encoded_public_key = temporary_public_key.public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    conn.sendall(encoded_public_key)
+    print("SERVER: Public key enviada")
+
+    #calcular a derived_session_key
+    derived_session_key = crypto_utils.derive_shared_key(temporary_priv_key, temporary_public_key_client)
+    return derived_session_key
+
+
+# Recebe e valida as credenciais do cliente (login ou registo).
+# Envia mensagens offline pendentes após autenticação com sucesso.
+# Devolve (username, public_key64) em caso de sucesso, ou None se falhar.
+def do_auth_and_register(conn: socket.socket, derived_session_key, server_pk, server_ca):
+    login_bytes_recebidos_cifrados = conn.recv(4096)
+    login_bytes_decifrados = crypto_utils.decrypt_message(derived_session_key, login_bytes_recebidos_cifrados)
+    login_dados = json.loads(login_bytes_decifrados.decode("utf-8"))
+
+    # auth_result:
+    # -1 -> erro (login/register falhou ou request inválido)
+    #  0 -> login com sucesso
+    #  1 -> register com sucesso
+    auth_result = handle_register_or_login(login_dados, conn, derived_session_key, server_pk, server_ca)
+    if auth_result == -1:
+        return None
+
+    username = login_dados["username"]
+    cert = user_story.get_other_client_certificate_decoded(username)
+    if not cert:
+        return None
+    public_key_bytes = cert.public_key().public_bytes(
+        encoding=serialization.Encoding.PEM,
+        format=serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    public_key64 = base64.b64encode(public_key_bytes).decode("utf-8")
+
+    offline_msgs = user_story.get_offline_messages(username)
+    if offline_msgs:
+        from_users = list(set(m['from_username'] for m in offline_msgs))
+        crypto_utils.send_message_with_session_key(conn, derived_session_key, {
+            "type": "offline",
+            "messages": offline_msgs,
+            "senders": from_users
+        })
+
+    return username, public_key64
+
+
+# Loop principal de mensagens após autenticação.
+# Recebe, desencripta e encaminha mensagens entre clientes.
+def message_loop(conn: socket.socket, addr: str, username: str, derived_session_key) -> None:
+    while True:
+        #TODO: fazer uma abstração que leia o numero de bytes primeiro para n ter 4kb hardcoded
+        bytes_cifrados = conn.recv(4096)
+        if not bytes_cifrados:
+            break
+        bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
+        dados_client = json.loads(bytes_limpos.decode("utf-8"))
+        msg_type = dados_client.get("type")
+
+        # P2P é tratado à parte — delega para p2p_utils e salta o resto do loop
+        if msg_type == "p2p_request":
+            p2p_utils.handle_p2p_request(username, dados_client, send_to_online_user, is_user_online)
+            continue
+
+        # Todas as outras mensagens precisam de saber o destinatário
+        target_user = dados_client.get("target_user")
+        if not target_user:
+            crypto_utils.send_message_with_session_key(conn, derived_session_key, {"type": "erro", "mensagem": "target_user em falta"})
+            continue
+
+        # get_cert não precisa que o destinatário esteja online — o certificado está no disco
+        if msg_type == "get_cert":
+            print(f"[{addr}] pediu o certificado de {target_user}...")
+            server_utils.get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key)
+            continue
+
+        # Verificar se o destinatário está online para reencaminhar
+        with clients_lock:
+            destino = clients.get(target_user)
+        if destino is None:
+            if msg_type == "chat_msg":
+                user_story.register_message_to_offline_user(target_user, dados_client, username)
+                print(f"Mensagem para {target_user} guardada (offline).")
+            else:
+                print(f"{target_user} não está disponível.")
+            continue
+
+        # Reencaminhar mensagem ao destinatário (chat_msg, convite, etc.)
+        conn_target, derived_session_key_target, _ = destino
+        print(f"[{username}] mandou msg a {target_user}")
+        mensagem_reencaminhado = {**dados_client, "from_username": username}
+        crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, mensagem_reencaminhado)
+
+
 def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
     print(f" Cliente ligado: {addr}")
     username = ""
     try:
-        #enviar o certificado do server ao client
-        conn.sendall(server_ca.public_bytes(serialization.Encoding.PEM))
+        derived_session_key = do_handshake(conn, server_ca)
 
-        #recever chave publica do cliente
-        temporary_public_key_client_bytes = conn.recv(4096)
-        temporary_public_key_client = load_pem_public_key(temporary_public_key_client_bytes)
-        print("Public key do CLIENT recebida")
+        result = do_auth_and_register(conn, derived_session_key, server_pk, server_ca)
+        if result is None:
+            return
+        username, public_key64 = result
 
-        #estabelecer ligação segura entre o cliente e o servidor com chaves temproarias
-        temporary_priv_key, temporary_publi_key = crypto_utils.create_ec_keys()
-        print("Foram criadas private e public keys temporarias no SERVER")
-        encoded_publi_key = temporary_publi_key.public_bytes(
-            encoding=serialization.Encoding.PEM,
-            format=serialization.PublicFormat.SubjectPublicKeyInfo
-        )
-        conn.sendall(encoded_publi_key)
-        print("SERVER: Public key enviada ")
-
-        #calcular a derived_session_key
-        derived_session_key = crypto_utils.derive_shared_key(temporary_priv_key,temporary_public_key_client)
-
-        login_bytes_recebidos_cifrados = conn.recv(4096)
-        login_bytes_decifrados = crypto_utils.decrypt_message(derived_session_key,login_bytes_recebidos_cifrados)
-
-        login_dados = json.loads(login_bytes_decifrados.decode("utf-8"))
-        username = login_dados.get("username", "")
-        #print(login_dados)
-        # auth_result:
-        # -1 -> erro (login/register falhou ou request inválido)
-        #  0 -> login com sucesso
-        #  1 -> register com sucesso
-        auth_result = handle_register_or_login(login_dados,conn,derived_session_key,
-                server_pk, server_ca
-        )
-        if auth_result == -1:
-            return 
-        
-        username = login_dados["username"]
-        if auth_result == 0 or auth_result == 1:
-            cert = user_story.get_other_client_certificate_decoded(username)
-            if not cert:
-                return None
-            public_key_bytes = cert.public_key().public_bytes(
-                encoding=serialization.Encoding.PEM,
-                format=serialization.PublicFormat.SubjectPublicKeyInfo
-            )
-            public_key64 = base64.b64encode(public_key_bytes).decode("utf-8")        
-            
         with clients_lock:
             clients[username] = (conn, derived_session_key, public_key64)
 
-        offline_msgs = user_story.get_offline_messages(username)
-        if offline_msgs:
-            from_users = list(set(m['from_username'] for m in offline_msgs))
-            crypto_utils.send_message_with_session_key(conn, derived_session_key, {
-                "type": "offline",
-                "messages": offline_msgs,
-                "senders": from_users
-            })
-        while True:
-            #TODO: fazer uma abstração que leia o numero de bytes primeiro para n ter 4kb hardcoded 
-            bytes_cifrados = conn.recv(4096)
-            if not bytes_cifrados:
-                break
-            bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
-            dados_client = json.loads(bytes_limpos.decode("utf-8"))
-            msg_type = dados_client.get("type")
-
-            # P2P é tratado à parte — delega para p2p_utils e salta o resto do loop
-            if msg_type == "p2p_request":
-                p2p_utils.handle_p2p_request(username, dados_client, send_to_online_user, is_user_online)
-                continue
-
-            # Todas as outras mensagens precisam de saber o destinatário
-            target_user = dados_client.get("target_user")
-            if not target_user:
-                crypto_utils.send_message_with_session_key(conn, derived_session_key, {"type": "erro", "mensagem": "target_user em falta"})
-                continue
-
-            # get_cert não precisa que o destinatário esteja online — o certificado está no disco
-            if msg_type == "get_cert":
-                print(f"[{addr}] pediu o certificado de {target_user}...")
-                server_utils.get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key)
-                continue
-
-            # Verificar se o destinatário está online para reencaminhar
-            with clients_lock:
-                destino = clients.get(target_user)
-            if destino is None:
-                if msg_type == "chat_msg":
-                    user_story.register_message_to_offline_user(target_user, dados_client, username)
-                    print(f"Mensagem para {target_user} guardada (offline).")
-                else:
-                    print(f"{target_user} não está disponível.")
-                continue
-
-            # Reencaminhar mensagem ao destinatário (chat_msg, convite, etc.)
-            conn_target, derived_session_key_target, _ = destino
-            print(f"[{username}] mandou msg a {target_user}")
-            mensagem_reencaminhado = {**dados_client, "from_username": username}
-            crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, mensagem_reencaminhado)
+        message_loop(conn, addr, username, derived_session_key)
 
     except ConnectionResetError:
         pass
