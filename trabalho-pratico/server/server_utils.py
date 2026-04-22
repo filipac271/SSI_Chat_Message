@@ -84,22 +84,28 @@ def handle_register(dados, conn, derived_session_key, server_pk, server_ca):
     print("certificado vai ser enviado ao cliente")
     crypto_utils.send_message_with_session_key(conn, derived_session_key, dados_resposta)
     return True
- 
 
-def get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key,public_key_client64):
-    client_cert = user_story.get_other_client_certificate(target_user)
-    if client_cert :
+
+def get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key):
+    cert_b64 = user_story.get_other_client_certificate(target_user)
+    if cert_b64:
+        cert_decoded = user_story.get_other_client_certificate_decoded(target_user)
+        public_key_bytes = cert_decoded.public_key().public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+        public_key_client64 = base64.b64encode(public_key_bytes).decode("utf-8")
         resposta = {
-            "type": "resposta_cert", 
-            "status": "sucesso", 
-            "certificado": client_cert,
+            "type": "resposta_cert",
+            "status": "sucesso",
+            "certificado": cert_b64,
             "target_user": target_user,
-            "public_key_client64": public_key_client64 
+            "public_key_client64": public_key_client64
         }
     else:
         resposta = {
-            "type": "resposta_cert", 
-            "status": "erro", 
+            "type": "resposta_cert",
+            "status": "erro",
             "mensagem": "Utilizador não encontrado"
         }
 

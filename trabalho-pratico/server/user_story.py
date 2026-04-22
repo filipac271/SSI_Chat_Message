@@ -102,3 +102,44 @@ def get_other_client_certificate_decoded(username):
             return x509.load_pem_x509_certificate(cert_bytes)
 
     return None
+
+def register_message_to_offline_user (username, dados_client, from_user):
+    if os.path.exists("../data/offline_msg.json"):
+        with open("../data/offline_msg.json", "r") as f:
+            offline_msg = json.load(f)
+    else:
+        offline_msg = {}
+
+    if username not in offline_msg:
+        offline_msg[username] = []
+
+    offline_msg[username].append({**dados_client, 
+                                    "from_username": from_user})
+
+    with open("../data/offline_msg.json", "w") as f:
+        json.dump(offline_msg, f)
+
+
+def offline_messages_exist(username):
+    path = "../data/offline_msg.json"
+    if os.path.exists(path):
+        with open(path, "r") as f:
+            try:
+                offline_msg = json.load(f)
+            except json.JSONDecodeError:
+                return False
+    else:
+        return False
+
+    exists = username in offline_msg
+    return exists
+
+def get_offline_messages(username):
+    if not os.path.exists("../data/offline_msg.json"):
+        return []
+    with open("../data/offline_msg.json", "r") as f:
+        offline_msg = json.load(f)
+    mensagens = offline_msg.pop(username, [])
+    with open("../data/offline_msg.json", "w") as f:
+        json.dump(offline_msg, f)
+    return mensagens

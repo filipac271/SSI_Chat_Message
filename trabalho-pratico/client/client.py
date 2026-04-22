@@ -106,13 +106,24 @@ def handle_convite_message(dados_server: dict, sock: socket.socket, derived_sess
     safe_print(print_lock, f"\nO {from_username} quer falar consigo! Use /falar {from_username} para responder.", show_prompt=True)
 
 
-def handle_chat_msg_message(dados_server: dict, private_key_rsa, current_target, inbox, state_lock, print_lock) -> None:
+def handle_chat_msg_message(dados_server: dict, private_key_rsa, current_target, inbox, state_lock, print_lock, silent=False) -> None:
     encrypted_symmetric_key = base64.b64decode(dados_server.get("symmetric_key_encrypted"))
     symmetric_key = crypto_utils.decrypt_key(private_key_rsa, encrypted_symmetric_key)
     encrypted_message = base64.b64decode(dados_server.get("mensagem"))
     decrypted_message = crypto_utils.decrypt_message(symmetric_key, encrypted_message).decode("utf-8")
     from_user = dados_server.get("from_username")
-    append_inbox_message_and_print(from_user, decrypted_message, current_target, inbox, state_lock, print_lock, from_p2p=False)
+    if silent:
+        with state_lock:
+            inbox.setdefault(from_user, []).append(decrypted_message)
+    else:
+        append_inbox_message_and_print(from_user, decrypted_message, current_target, inbox, state_lock, print_lock, from_p2p=False)
+
+def handle_offline_message(dados_server: dict, private_key_rsa, current_target, inbox, state_lock, print_lock) -> None:
+    for msg in dados_server.get("messages", []):
+        handle_chat_msg_message(msg, private_key_rsa, current_target, inbox, state_lock, print_lock, silent=True)
+    for sender in dados_server.get("senders", []):
+        safe_print(print_lock, f"\nTem mensagens por ler de {sender} (usa /ler {sender})", show_prompt=True)
+
 
 
 def p2p_receive_loop(p2p_state, current_target, inbox, state_lock, print_lock, running) -> None:
@@ -219,6 +230,9 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, pendi
                 continue
             if server_type == "chat_msg":
                 handle_chat_msg_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock)
+            if server_type == "offline":
+                handle_offline_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock)
+
         except OSError as osExc:
             safe_print(print_lock, f"\nErro ao processar mensagem: {osExc}")
             break
@@ -233,8 +247,12 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, pendi
 
 
 
-def send_loop(sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock) -> None:
-    show_help()
+def send_loop(sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock, print_lock=None) -> None:
+    if print_lock:
+        with print_lock:
+            show_help()
+    else:
+        show_help()
     try:
         while running[0]:
             msg = input("> ").strip()
@@ -447,7 +465,7 @@ def main() -> None:
     recv_thread.start()
 
 
-    send_loop(sock, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock)
+    send_loop(sock, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock, print_lock)
     running[0] = False
     p2p_utils.close_p2p_session(p2p_state, state_lock, reason="user_left", notify_peer=True)
     listener = p2p_state.get("listener_socket")

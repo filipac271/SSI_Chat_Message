@@ -105,6 +105,15 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
             
         with clients_lock:
             clients[username] = (conn, derived_session_key, public_key64)
+
+        offline_msgs = user_story.get_offline_messages(username)
+        if offline_msgs:
+            from_users = list(set(m['from_username'] for m in offline_msgs))
+            crypto_utils.send_message_with_session_key(conn, derived_session_key, {
+                "type": "offline",
+                "messages": offline_msgs,
+                "senders": from_users
+            })
         while True:
             #TODO: fazer uma abstração que leia o numero de bytes primeiro para n ter 4kb hardcoded 
             bytes_cifrados = conn.recv(4096)
@@ -113,27 +122,40 @@ def handle_client(conn: socket.socket, addr: str, server_ca, server_pk) -> None:
             bytes_limpos = crypto_utils.decrypt_message(derived_session_key, bytes_cifrados)
             dados_client = json.loads(bytes_limpos.decode("utf-8"))
             msg_type = dados_client.get("type")
+
+            # P2P é tratado à parte — delega para p2p_utils e salta o resto do loop
             if msg_type == "p2p_request":
                 p2p_utils.handle_p2p_request(username, dados_client, send_to_online_user, is_user_online)
                 continue
+
+            # Todas as outras mensagens precisam de saber o destinatário
             target_user = dados_client.get("target_user")
             if not target_user:
                 crypto_utils.send_message_with_session_key(conn, derived_session_key, {"type": "erro", "mensagem": "target_user em falta"})
                 continue
+
+            # get_cert não precisa que o destinatário esteja online — o certificado está no disco
+            if msg_type == "get_cert":
+                print(f"[{addr}] pediu o certificado de {target_user}...")
+                server_utils.get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key)
+                continue
+
+            # Verificar se o destinatário está online para reencaminhar
             with clients_lock:
                 destino = clients.get(target_user)
             if destino is None:
-                print("O user n está disponivel")
+                if msg_type == "chat_msg":
+                    user_story.register_message_to_offline_user(target_user, dados_client, username)
+                    print(f"Mensagem para {target_user} guardada (offline).")
+                else:
+                    print(f"{target_user} não está disponível.")
                 continue
-            conn_target,derived_session_key_target,target_public_key_client64 = destino
 
-            if msg_type == "get_cert":
-                print(f"[{addr}] pediu o certificado de {target_user}...")
-                server_utils.get_and_send_client_certificate_and_pk(conn,target_user, derived_session_key, target_public_key_client64)
-            else :
-                print(f"[{username}] mandou msg a {target_user}")
-                mensagem_reencaminhado = {**dados_client, "from_username": username}
-                crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, mensagem_reencaminhado)
+            # Reencaminhar mensagem ao destinatário (chat_msg, convite, etc.)
+            conn_target, derived_session_key_target, _ = destino
+            print(f"[{username}] mandou msg a {target_user}")
+            mensagem_reencaminhado = {**dados_client, "from_username": username}
+            crypto_utils.send_message_with_session_key(conn_target, derived_session_key_target, mensagem_reencaminhado)
 
     except ConnectionResetError:
         pass
