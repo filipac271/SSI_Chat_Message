@@ -252,3 +252,19 @@ def login(sock, derived_session_key):
     public_key_client = private_key_client.public_key()
     print("\nLogin efetuado com sucesso!")
     return username, private_key_client, public_key_client
+
+
+
+def re_send_ec_keys(sock, derived_session_key, state_lock):
+    new_ec_private_key, new_ec_public_key = crypto_utils.create_ec_keys()
+
+    dados = {
+        "type": "new_ephemeral_keys",
+        "ec_public_key": new_ec_public_key.public_bytes(
+            encoding=serialization.Encoding.PEM,
+            format=serialization.PublicFormat.SubjectPublicKeyInfo,
+        ).decode("utf-8"),
+    }
+    crypto_utils.send_message_with_session_key(sock, derived_session_key, dados)
+
+    return new_ec_public_key, new_ec_private_key

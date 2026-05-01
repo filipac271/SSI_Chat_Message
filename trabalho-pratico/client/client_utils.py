@@ -108,10 +108,11 @@ def handle_chat_msg_message(dados_server: dict, private_key_rsa, current_target,
 
 # Trata o pacote de mensagens offline enviado pelo servidor no momento do login.
 # Desencripta cada mensagem e guarda no inbox, notificando o utilizador por remetente.
-def handle_offline_message(dados_server: dict, private_key_rsa, current_target, inbox, state_lock, print_lock) -> None:
+def handle_offline_message(dados_server: dict, private_key_rsa, current_target, inbox, state_lock, print_lock, offline_senders) -> None:
     for msg in dados_server.get("messages", []):
         handle_chat_msg_message(msg, private_key_rsa, current_target, inbox, state_lock, print_lock, silent=True)
     for sender in dados_server.get("senders", []):
+        offline_senders.add(sender)
         safe_print(print_lock, f"\nTem mensagens por ler de {sender} (usa /ler {sender})", show_prompt=True)
 
 
@@ -169,7 +170,7 @@ def handle_falar(msg, sock, derived_session_key, current_target, pending_target,
 # Trata o comando /msg <texto>: encripta e envia uma mensagem para o utilizador da conversa ativa.
 # Se a sessão P2P estiver ativa com esse utilizador, envia pelo canal direto.
 # Caso contrário, encripta com a chave pública do destinatário e envia via servidor.
-def handle_msg(msg, sock, derived_session_key, current_target, pending_target, peer_keys, p2p_state, state_lock):
+def handle_msg(msg, sock, derived_session_key, current_target, pending_target, peer_keys, p2p_state, state_lock, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key):
     texto = msg[5:].strip()
     if not texto:
         print("Mensagem vazia.")
@@ -189,7 +190,7 @@ def handle_msg(msg, sock, derived_session_key, current_target, pending_target, p
         if p2p_active and p2p_peer == target_user:
             if p2p_utils.send_p2p_message(texto, p2p_state, state_lock):
                 return
-            print("Sessão P2P indisponível. Usa /voltar e tenta novamente.")
+            print("Mensagem não enviada. Re-envia com /msg.")
             return
         if target_pk is None:
             with state_lock:
@@ -202,6 +203,11 @@ def handle_msg(msg, sock, derived_session_key, current_target, pending_target, p
         symmetric_key_encrypted = crypto_utils.encrypt_key(target_pk, symmetric_key)
         msg_to_send_other_client = {"type": "chat_msg", "target_user": target_user, "mensagem": base64.b64encode(msg_encrypted).decode("utf-8"), "symmetric_key_encrypted": base64.b64encode(symmetric_key_encrypted).decode("utf-8")}
         crypto_utils.send_message_with_session_key(sock, derived_session_key, msg_to_send_other_client)
+        msg_count[0] += 1
+        if msg_count[0] >= ephemeral_key_interval:
+            new_ephemeral_publi_key, new_ephemeral_private_key = crypto_client.re_send_ec_keys(sock, derived_session_key, state_lock)
+            pending_ephemeral_ec_private_key[0] = new_ephemeral_private_key
+            msg_count[0] = 0
     except OSError as exc:
         print(f"Falha de rede ao enviar mensagem: {exc}")
     except (ValueError, TypeError) as exc:
@@ -238,7 +244,7 @@ def handle_caixa(inbox, state_lock):
 
 
 # Trata o comando /ler <user>: mostra e limpa as mensagens do inbox do utilizador indicado.
-def handle_ler(msg, inbox, state_lock):
+def handle_ler(msg, inbox, state_lock, sock, derived_session_key, offline_senders):
     user = msg[5:].strip()
     if not user:
         print("Uso: /ler <user>")
@@ -253,6 +259,9 @@ def handle_ler(msg, inbox, state_lock):
         print(f"Mensagens de {user}:")
         for idx, texto in enumerate(mensagens, 1):
             print(f"{idx}. {texto}")
+    if user in offline_senders:
+        offline_senders.discard(user)
+        crypto_utils.send_message_with_session_key(sock, derived_session_key, {"type": "ack_offline", "from_user": user})
 
 
 # Trata o comando /sair: fecha a sessão P2P se estiver ativa, e sinaliza o programa para terminar.
@@ -261,4 +270,23 @@ def handle_sair(p2p_state, running, state_lock):
     running[0] = False
     print("A sair...")
     
+
+def handle_new_ephemeral_keys(dados_server, derived_session_key, msg_count, pending_ephemeral_ec_private_key, state_lock, print_lock):
+    private_key = pending_ephemeral_ec_private_key[0]
+    if private_key is None:
+        safe_print(print_lock, "\n[CLIENT]: Não há chave privada.", show_prompt=True)
+        return
+    server_ec_public_key_b64 = dados_server.get("ec_public_key")
+    if not server_ec_public_key_b64:
+        safe_print(print_lock, "\n[CLIENT]: chave pública do servidor em falta.", show_prompt=True)
+        return
+    server_ec_public_key = load_pem_public_key(server_ec_public_key_b64.encode())
+    new_key = crypto_utils.derive_shared_key(private_key, server_ec_public_key)
+    with state_lock:
+        derived_session_key[0] = new_key
+        msg_count[0] = 0
+        pending_ephemeral_ec_private_key[0] = None
+    safe_print(print_lock, "\nChaves efémeras rotacionadas com sucesso.", show_prompt=True)
+
+
 

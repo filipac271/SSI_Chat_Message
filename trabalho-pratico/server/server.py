@@ -132,6 +132,29 @@ def message_loop(conn: socket.socket, addr: str, username: str, derived_session_
             p2p_utils.handle_p2p_request(username, dados_client, send_to_online_user, is_user_online)
             continue
 
+        if msg_type == "ack_offline":
+            from_user = dados_client.get("from_user")
+            if from_user:
+                user_story.delete_message_from_offline_sender(username, from_user)
+            continue
+
+        if msg_type == "new_ephemeral_keys":
+            new_client_ec_ephemeral_key = load_pem_public_key(dados_client["ec_public_key"].encode())
+            new_server_private_ephemeral_key, new_server_public_ephemeral_key = crypto_utils.create_ec_keys()
+            dados = {
+                "type": "new_ephemeral_keys",
+                "ec_public_key": new_server_public_ephemeral_key.public_bytes(
+                    encoding=serialization.Encoding.PEM,
+                    format=serialization.PublicFormat.SubjectPublicKeyInfo,
+                ).decode("utf-8"),
+            }
+            crypto_utils.send_message_with_session_key(conn, derived_session_key, dados)
+            derived_session_key = crypto_utils.derive_shared_key(new_server_private_ephemeral_key, new_client_ec_ephemeral_key)
+            with clients_lock:
+                _, _, public_key64 = clients[username]
+                clients[username] = (conn, derived_session_key, public_key64)
+            continue
+
         # Todas as outras mensagens precisam de saber o destinatário
         target_user = dados_client.get("target_user")
         if not target_user:
@@ -143,7 +166,6 @@ def message_loop(conn: socket.socket, addr: str, username: str, derived_session_
             print(f"[{addr}] pediu o certificado de {target_user}...")
             server_utils.get_and_send_client_certificate_and_pk(conn, target_user, derived_session_key)
             continue
-
         # Verificar se o destinatário está online para reencaminhar
         with clients_lock:
             destino = clients.get(target_user)
@@ -201,7 +223,6 @@ def handle_register_or_login(dados, conn, derived_session_key, server_pk, server
     else:
         return -1
 
-   
 
 
 

@@ -93,3 +93,5 @@ def decrypt_key(private_key, encrypted_key: bytes):
 
 def send_message_with_session_key(conn_target, derived_session_key_target, dados_client):
     conn_target.sendall(encrypt_json_message(derived_session_key_target, dados_client))
+
+ 
