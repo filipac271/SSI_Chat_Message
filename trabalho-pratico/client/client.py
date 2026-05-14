@@ -31,15 +31,29 @@ PORT = 9000
 
 
 
-def show_help():
+def show_help(group_admin_ids=None, state_lock=None):
     print("\nComandos disponíveis:")
     print("/ajuda")
     print("/falar <user>")
     print("/p2p <user>")
     print("/msg <texto>")
+    print("/create_group <nome_grupo> <user1> ...")
+    print("/aceitar [nome]     — aceitar convite de grupo")
+    print("/grupo [nome]       — entrar num grupo (sem args: listar grupos)")
+    print("/rekey <nome>       — renovar chave do grupo")
+    print("/sair_grupo [nome]  — sair de um grupo")
+    is_admin = False
+    if group_admin_ids is not None and state_lock is not None:
+        with state_lock:
+            is_admin = bool(group_admin_ids)
+    if is_admin:
+        print("/add_membro <grupo> <user>  — adicionar membro (só admin)")
+        print("/expulsar <grupo> <user>    — expulsar membro (só admin)")
     print("/voltar")
     print("/caixa")
     print("/ler <user>")
+    print("/historico [user/grupo] — ver histórico de conversas")
+    print("/ver_mais               — ver mensagens anteriores da conversa ativa")
     print("/sair\n")
 
 
@@ -64,7 +78,7 @@ def p2p_receive_loop(p2p_state, current_target, inbox, state_lock, print_lock, r
                 break
             dados = crypto_utils.decrypt_json_message(shared_key, payload_bytes)
             if dados.get("type") == "p2p_key_rotation":
-                client_utils.safe_print(print_lock, f"[DEBUG][P2P] Pedido de rotação de chave recebido de {peer}. A processar...")
+                # client_utils.safe_print(print_lock, f"[DEBUG][P2P] Pedido de rotação de chave recebido de {peer}. A processar...")
                 p2p_utils.handle_p2p_key_rotation(dados, p2p_state, state_lock)
                 continue
             if dados.get("type") == "p2p_key_rotation_ack":
@@ -133,12 +147,12 @@ def p2p_listener_loop(p2p_state, current_target, inbox, state_lock, print_lock, 
                 pass
 
 
-def receive_loop(sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, private_key_rsa, public_key_rsa, state_lock, print_lock, running, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key) -> None:
-    client_utils.safe_print(print_lock, "\n Cliente entrou no receive loop")
+def receive_loop(sock: socket.socket, derived_session_key, current_target, current_group, pending_target, peer_keys, group_keys, group_names, group_admin_ids, group_join_times, pending_invites, pending_group_distribution, inbox, p2p_state, private_key_rsa, public_key_rsa, username, history_key, history_offset, state_lock, print_lock, running, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, client_cert_pem=None) -> None:
+    # client_utils.safe_print(print_lock, "\n Cliente entrou no receive loop")
     ready.wait()
     while running[0]:
         try:
-            bytes_cifrados_server = sock.recv(4096)
+            bytes_cifrados_server = crypto_utils.recv_framed_message(sock)
             if not bytes_cifrados_server:
                 break
             dados_server = crypto_utils.decrypt_json_message(derived_session_key[0], bytes_cifrados_server)
@@ -153,16 +167,53 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, pendi
                 if handled:
                     continue
             if server_type == "resposta_cert":
-                client_utils.handle_resposta_cert_message(dados_server, sock, derived_session_key[0], current_target, pending_target, peer_keys, public_key_rsa, state_lock, print_lock)
+                client_utils.handle_resposta_cert_message(dados_server, sock, derived_session_key[0], current_target, pending_target, peer_keys, group_keys, pending_group_distribution, private_key_rsa, public_key_rsa, state_lock, print_lock, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names, client_cert_pem=client_cert_pem)
                 continue
             if server_type == "convite":
                 client_utils.handle_convite_message(dados_server, sock, derived_session_key[0], peer_keys, state_lock, print_lock)
                 continue
+            
+            # --- Handlers de Grupo ---
+            if server_type == "group_created":
+                client_utils.handle_group_created(dados_server, group_keys, group_names, group_admin_ids, group_join_times, state_lock, print_lock, username, public_key_rsa)
+                continue
+            if server_type == "group_promoted_admin":
+                client_utils.handle_group_promoted_admin(dados_server, group_names, group_admin_ids, state_lock, print_lock)
+                continue
+            if server_type == "group_kicked":
+                client_utils.handle_group_kicked(dados_server, current_group, group_keys, group_names, group_admin_ids, state_lock, print_lock, username)
+                continue
+            if server_type == "group_msg_blocked":
+                client_utils.handle_group_msg_blocked(dados_server, print_lock)
+                continue
+            if server_type == "group_invite":
+                client_utils.handle_group_invite(dados_server, pending_invites, state_lock, print_lock)
+                continue
+            if server_type == "group_accept":
+                client_utils.handle_group_accept_received(dados_server, sock, derived_session_key[0], group_keys, pending_group_distribution, state_lock, print_lock)
+                continue
+            if server_type == "group_key_delivery":
+                client_utils.handle_group_key_delivery(dados_server, private_key_rsa, public_key_rsa, group_keys, group_names, pending_invites, group_join_times, state_lock, print_lock, username)
+                continue
+            if server_type == "group_msg":
+                client_utils.handle_group_msg_received(dados_server, group_keys, group_names, current_group, inbox, state_lock, print_lock, username=username, history_key=history_key)
+                continue
+            if server_type == "group_member_left":
+                client_utils.handle_group_member_left(dados_server, group_names, print_lock)
+                continue
+            if server_type == "rekey_required":
+                client_utils.handle_rekey_required(dados_server, group_names, print_lock)
+                continue
+            if server_type == "group_members_response":
+                client_utils.handle_group_members_response(dados_server, sock, derived_session_key[0], group_keys, group_names, pending_group_distribution, state_lock, print_lock, username=username, public_key_rsa=public_key_rsa)
+                continue
+            # -------------------------
+
             if server_type == "chat_msg":
-                client_utils.handle_chat_msg_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock)
+                client_utils.handle_chat_msg_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock, username=username, history_key=history_key)
                 msg_count[0] += 1
             elif server_type == "offline":
-                client_utils.handle_offline_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock, offline_senders)
+                client_utils.handle_offline_message(dados_server, private_key_rsa, current_target, current_group, inbox, group_keys, group_names, pending_invites, state_lock, print_lock, offline_senders, username=username, history_key=history_key)
             elif server_type == "new_ephemeral_keys":
                 client_utils.handle_new_ephemeral_keys(dados_server, derived_session_key, msg_count, pending_ephemeral_ec_private_key, state_lock, print_lock)
 
@@ -176,8 +227,8 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, pendi
     running[0] = False
 
 
-def send_loop(sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock, print_lock, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key) -> None:
-    show_help()
+def send_loop(sock: socket.socket, derived_session_key, current_target, current_group, pending_target, peer_keys, group_keys, group_names, group_admin_ids, group_join_times, pending_invites, inbox, p2p_state, running, state_lock, print_lock, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, username, history_key, history_offset) -> None:
+    show_help(group_admin_ids, state_lock)
     ready.set()
     try:
         while running[0]:
@@ -185,15 +236,33 @@ def send_loop(sock: socket.socket, derived_session_key, current_target, pending_
             if not msg:
                 continue
             if msg == "/ajuda":
-                show_help()
+                show_help(group_admin_ids, state_lock)
             elif msg.startswith("/p2p "):
                 client_utils.handle_p2p(msg, sock, derived_session_key[0], p2p_state, state_lock)
             elif msg.startswith("/falar "):
-                client_utils.handle_falar(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, p2p_state, state_lock)
+                client_utils.handle_falar(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, p2p_state, state_lock, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names)
+            elif msg.startswith("/create_group "):
+                client_utils.handle_create_group(msg, sock, derived_session_key[0])
+            elif msg.startswith("/aceitar"):
+                client_utils.handle_aceitar_grupo(msg, sock, derived_session_key[0], pending_invites, state_lock)
+            elif msg.startswith("/grupo"):
+                client_utils.handle_grupo(msg, current_target, current_group, group_keys, group_names, group_admin_ids, state_lock, username=username, history_key=history_key, history_offset=history_offset, group_join_times=group_join_times)
+            elif msg.startswith("/rekey"):
+                client_utils.handle_rekey(msg, sock, derived_session_key[0], group_keys, group_names, state_lock)
+            elif msg.startswith("/add_membro"):
+                client_utils.handle_add_membro(msg, sock, derived_session_key[0], group_names, group_admin_ids, state_lock)
+            elif msg.startswith("/expulsar"):
+                client_utils.handle_expulsar(msg, sock, derived_session_key[0], group_names, group_admin_ids, state_lock)
+            elif msg.startswith("/sair_grupo"):
+                client_utils.handle_sair_grupo(msg, sock, derived_session_key[0], current_group, group_keys, group_names, group_admin_ids, state_lock, username)
+            elif msg.startswith("/historico"):
+                client_utils.handle_historico(msg, username, history_key, group_names, state_lock)
+            elif msg == "/ver_mais":
+                client_utils.handle_ver_mais(current_target, current_group, group_names, username, history_key, history_offset, state_lock, group_join_times=group_join_times)
             elif msg.startswith("/msg "):
-                client_utils.handle_msg(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, p2p_state, state_lock, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key)
+                client_utils.handle_msg(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, group_keys, current_group, p2p_state, state_lock, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, username=username, history_key=history_key)
             elif msg == "/voltar":
-                client_utils.handle_voltar(p2p_state, current_target, pending_target, state_lock)
+                client_utils.handle_voltar(p2p_state, current_target, current_group, pending_target, state_lock, history_offset=history_offset)
             elif msg == "/caixa":
                 client_utils.handle_caixa(inbox, state_lock)
             elif msg.startswith("/ler "):
@@ -224,22 +293,22 @@ def connect_and_handshake(sock) -> bytes:
     recv_cert = sock.recv(4096)
     cert_server_sent = x509.load_pem_x509_certificate(recv_cert)
     crypto_client.verify_server_certificate(cert_server_sent)
-    print("\n O server é confiavél")
+    print("\n Servidor verificado. Ligação segura estabelecida.")
 
     #estabelecer ligação segura entre o cliente e o servidor com chaves temporarias
     temporary_priv_key, temporary_public_key = crypto_utils.create_ec_keys()
-    print("Foram criadas private e public keys temporarias no CLIENTE")
+    # print("Foram criadas private e public keys temporarias no CLIENTE")
     encoded_public_key = temporary_public_key.public_bytes(
         encoding=serialization.Encoding.PEM,
         format=serialization.PublicFormat.SubjectPublicKeyInfo
     )
     sock.sendall(encoded_public_key)
-    print("CLIENTE: Public key enviada")
+    # print("CLIENTE: Public key enviada")
 
     #receber chave publica do server
     public_key_server_bytes = sock.recv(4096)
     public_key_server = load_pem_public_key(public_key_server_bytes)
-    print("CLIENTE: Public key do SERVER recebida")
+    # print("CLIENTE: Public key do SERVER recebida")
 
     #calcular a derived_session_key
     derived_session_key = crypto_utils.derive_shared_key(temporary_priv_key, public_key_server)
@@ -259,26 +328,29 @@ def authenticate(sock, derived_session_key):
             print("Opção inválida. Tenta novamente.")
 
     if tipo_acao == "1":
-        username, private_key, public_key_rsa = crypto_client.login(sock, derived_session_key[0])
-        # lembrete para mim própria, a PASSWORD É PEDIDA NO LOGIN
+        username, private_key, public_key_rsa, client_cert_pem = crypto_client.login(sock, derived_session_key[0])
     else:
-        username, private_key, public_key_rsa = crypto_client.create_new_account_client(sock, derived_session_key[0])
-    
-    # MUDAR OS INTERVALOS É AQUI
-    #ephemeral_key_interval = int(input("Insere o numero de mensagens entre rotações de chave (cliente-servidor): "))
+        username, private_key, public_key_rsa, client_cert_pem = crypto_client.create_new_account_client(sock, derived_session_key[0])
+
     ephemeral_key_interval = 2
-    #p2p_key_interval = int(input("Insere o numero de mensagens entre rotações de chave P2P: "))
     p2p_key_interval = 2
 
-    return username, private_key, public_key_rsa, ephemeral_key_interval, p2p_key_interval
+    return username, private_key, public_key_rsa, ephemeral_key_interval, p2p_key_interval, client_cert_pem
 
 
 def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     current_target = [None]
+    current_group = [None]  # grupo ativo (mutuamente exclusivo com current_target)
     pending_target = [None]
-    p2p_state = {"mode": "normal", "peer": None, "listen_ip": HOST, "listen_port": crypto_client.reserve_p2p_port(), "ec_private_key": None, "ec_public_key": None, "peer_ip": None, "peer_port": None, "peer_ec_public_key": None, "role": None, "shared_key": None, "active": False, "socket": None, "listener_socket": None, "self_user": None, "p2p_msg_count": 0, "p2p_key_interval": 5, "pending_p2p_ec_private_key": None}
+    p2p_state = {"mode": "normal", "peer": None, "listen_ip": HOST, "listen_port": 0, "ec_private_key": None, "ec_public_key": None, "peer_ip": None, "peer_port": None, "peer_ec_public_key": None, "role": None, "shared_key": None, "active": False, "socket": None, "listener_socket": None, "self_user": None, "p2p_msg_count": 0, "p2p_key_interval": 5, "pending_p2p_ec_private_key": None}
     peer_keys = {}
+    group_keys = {}         # {group_id: bytes}  — chave simétrica Kg de cada grupo
+    group_names = {}        # {group_id: str}     — nome legível de cada grupo
+    group_admin_ids = set() # group_ids onde o utilizador é admin
+    group_join_times = {}   # {group_id: str} — timestamp ISO de entrada no grupo
+    pending_invites = {}    # {group_id: {"from": str, "name": str}} — convites por aceitar
+    pending_group_distribution = {} # {username: group_id}
     inbox = {}
     offline_senders = set()
     running = [True]
@@ -290,12 +362,19 @@ def main() -> None:
     derived_session_key = [connect_and_handshake(sock)]
     p2p_state["listen_ip"] = sock.getsockname()[0]
 
-    username, private_key, public_key_rsa, ephemeral_key_interval, p2p_key_interval = authenticate(sock, derived_session_key)
+    username, private_key, public_key_rsa, ephemeral_key_interval, p2p_key_interval, client_cert_pem = authenticate(sock, derived_session_key)
     p2p_state["self_user"] = username
     p2p_state["p2p_key_interval"] = p2p_key_interval
 
+    # Carregar grupos persistidos do disco antes de iniciar o receive_loop
+    client_utils.load_group_state_from_disk(username, private_key, group_keys, group_names, group_admin_ids, group_join_times, state_lock)
+    history_key = client_utils.load_or_create_history_key(username, private_key, public_key_rsa)
+    history_offset = [0]
+
     try:
-        p2p_state["listener_socket"] = crypto_client.create_p2p_listener_socket(p2p_state["listen_port"])
+        listener_socket, listen_port = crypto_client.create_p2p_listener_socket(p2p_state["listen_ip"])
+        p2p_state["listener_socket"] = listener_socket
+        p2p_state["listen_port"] = listen_port
         p2p_listener_thread = threading.Thread(target=p2p_listener_loop, args=(p2p_state, current_target, inbox, state_lock, print_lock, running), daemon=True)
         p2p_listener_thread.start()
     except OSError as exc:
@@ -303,10 +382,10 @@ def main() -> None:
 
     ready = threading.Event()
 
-    recv_thread = threading.Thread(target=receive_loop, args=(sock, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, private_key, public_key_rsa, state_lock, print_lock, running, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key), daemon=True)
+    recv_thread = threading.Thread(target=receive_loop, args=(sock, derived_session_key, current_target, current_group, pending_target, peer_keys, group_keys, group_names, group_admin_ids, group_join_times, pending_invites, pending_group_distribution, inbox, p2p_state, private_key, public_key_rsa, username, history_key, history_offset, state_lock, print_lock, running, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, client_cert_pem), daemon=True)
     recv_thread.start()
 
-    send_loop(sock, derived_session_key, current_target, pending_target, peer_keys, inbox, p2p_state, running, state_lock, print_lock, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key)
+    send_loop(sock, derived_session_key, current_target, current_group, pending_target, peer_keys, group_keys, group_names, group_admin_ids, group_join_times, pending_invites, inbox, p2p_state, running, state_lock, print_lock, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, username, history_key, history_offset)
     running[0] = False
     p2p_utils.close_p2p_session(p2p_state, state_lock, reason="user_left", notify_peer=True)
     listener = p2p_state.get("listener_socket")

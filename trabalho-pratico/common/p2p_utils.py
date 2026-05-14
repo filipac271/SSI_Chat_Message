@@ -10,13 +10,15 @@ p2p_requests: dict[str, dict] = {}
 p2p_lock = threading.Lock()
 
 
-def validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online):
+def validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online, client_ip=None):
     if not target_user:
         return False, {"type": "p2p_error", "mensagem": "target_user em falta"}
     if username == target_user:
         return False, {"type": "p2p_error", "mensagem": "Não pode pedir P2P para si próprio"}
     if not listen_ip or not ec_public_key or not isinstance(listen_port, int) or listen_port <= 0:
         return False, {"type": "p2p_error", "mensagem": "Dados P2P inválidos (ip/porta/chave)"}
+    if client_ip and listen_ip != client_ip:
+        return False, {"type": "p2p_error", "mensagem": "listen_ip não coincide com o IP de origem"}
     if not is_online(target_user):
         return False, {"type": "p2p_error", "mensagem": "Utilizador offline"}
     return True, None
@@ -48,12 +50,12 @@ def remove_user_p2p_requests(username: str) -> None:
                 p2p_requests.pop(requester, None)
 
 
-def handle_p2p_request(username: str, dados_client: dict, send_to_user, is_online) -> None:
+def handle_p2p_request(username: str, dados_client: dict, send_to_user, is_online, client_ip: str = None) -> None:
     target_user = dados_client.get("target_user")
     listen_ip = dados_client.get("listen_ip")
     listen_port = dados_client.get("listen_port")
     ec_public_key = dados_client.get("ec_public_key")
-    ok, error = validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online)
+    ok, error = validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online, client_ip)
     if not ok:
         send_to_user(username, error)
         return
@@ -163,7 +165,7 @@ def send_p2p_message(texto: str, p2p_state, state_lock) -> bool:
         p2p_state["p2p_msg_count"] += 1
         should_rotate = p2p_state["p2p_msg_count"] >= p2p_state["p2p_key_interval"]
     if should_rotate:
-        print(f"[DEBUG][P2P] Intervalo de rotação atingido. A iniciar troca de chave efémera P2P com {self_user}...")
+        # print(f"[DEBUG][P2P] Intervalo de rotação atingido. A iniciar troca de chave efémera P2P com {self_user}...")
         exchange_ephemeral_p2p_key(p2p_state, state_lock)
     return True
 
@@ -227,7 +229,7 @@ def handle_p2p_server_message(dados_server: dict, p2p_state, state_lock, print_l
     return False
 
 def handle_p2p_key_rotation(dados, p2p_state, state_lock):
-    print("[DEBUG][P2P] Rotação de chave recebida. A derivar nova chave partilhada e enviar ACK...")
+    # print("[DEBUG][P2P] Rotação de chave recebida. A derivar nova chave partilhada e enviar ACK...")
     peer_public_b64 = dados.get("ec_public_key")
     new_private, new_public = crypto_utils.create_ec_keys()
     new_shared_key = crypto_utils.derive_shared_key_from_encoded_public_key(new_private, peer_public_b64)

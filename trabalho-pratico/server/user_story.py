@@ -1,10 +1,36 @@
 import os
+import tempfile
 import hmac
 import threading
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization
 import json
 import base64
+
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_DATA_DIR = os.path.join(_BASE_DIR, "data")
+_USERS_FILE = os.path.join(_DATA_DIR, "users.json")
+_OFFLINE_FILE = os.path.join(_DATA_DIR, "offline_msg.json")
+_GROUPS_FILE = os.path.join(_DATA_DIR, "groups.json")
+
+
+def _atomic_write_json(path: str, data, **json_kwargs):
+    """Escreve `data` como JSON em `path` de forma atómica usando um ficheiro temporário."""
+    abs_path = os.path.abspath(path)
+    dir_name = os.path.dirname(abs_path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='w', dir=dir_name, delete=False, suffix='.tmp') as tmp:
+            json.dump(data, tmp, **json_kwargs)
+            tmp_path = tmp.name
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
 # base64.b64encode(bytes_data).decode("utf-8")  # bytes -> string para JSON
 # base64.b64decode(string_data)  # string -> bytes para verificar
 
@@ -16,18 +42,19 @@ _offline_lock = threading.Lock()
 # Todas as funções que precisam de aceder aos dados usam esta função,
 # evitando múltiplas leituras do ficheiro na mesma operação.
 def _load_users() -> dict:
-    path = "../data/users.json"
-    if not os.path.exists(path):
+    if not os.path.exists(_USERS_FILE):
         return {}
     try:
-        with open(path, "r") as f:
+        with open(_USERS_FILE, "r") as f:
             return json.load(f)
     except json.JSONDecodeError:
         return {}
 
 
+
+
 def generate_salt() -> bytes:
-    print("O salt está a ser gerado \n")
+    # print("O salt está a ser gerado \n")
     return os.urandom(16)
 
 
@@ -40,9 +67,8 @@ def register_client(username, salt: bytes, password_hash: bytes, client_cert):
             "salt": base64.b64encode(salt).decode("utf-8"),
             "certificate": base64.b64encode((client_cert).public_bytes(serialization.Encoding.PEM)).decode("utf-8")
         }
-        #TODO: Encrypt and change the permissions
-        with open("../data/users.json", "w") as f:
-            json.dump(users, f)
+        _atomic_write_json(_USERS_FILE, users)
+
 
 
 def get_user(username):
@@ -94,8 +120,8 @@ def get_other_client_certificate_decoded(username):
 
 def register_message_to_offline_user(username, dados_client, from_user):
     with _offline_lock:
-        if os.path.exists("../data/offline_msg.json"):
-            with open("../data/offline_msg.json", "r") as f:
+        if os.path.exists(_OFFLINE_FILE):
+            with open(_OFFLINE_FILE, "r") as f:
                 offline_msg = json.load(f)
         else:
             offline_msg = {}
@@ -104,9 +130,7 @@ def register_message_to_offline_user(username, dados_client, from_user):
             offline_msg[username] = []
 
         offline_msg[username].append({**dados_client, "from_username": from_user})
-
-        with open("../data/offline_msg.json", "w") as f:
-            json.dump(offline_msg, f)
+        _atomic_write_json(_OFFLINE_FILE, offline_msg)
 
 # FUNCAO NAO USADA EM LADO NENHUM, MAS FOI FEITA ENTAO VAI FICAR AQUI QUE AINDA PODE VIR A DAR JEITO
 # def offline_messages_exist(username):
@@ -126,25 +150,157 @@ def register_message_to_offline_user(username, dados_client, from_user):
 
 def get_offline_messages(username):
     with _offline_lock:
-        if not os.path.exists("../data/offline_msg.json"):
+        if not os.path.exists(_OFFLINE_FILE):
             return []
-        with open("../data/offline_msg.json", "r") as f:
+        with open(_OFFLINE_FILE, "r") as f:
             offline_msg = json.load(f)
         mensagens = offline_msg.get(username, [])
-        with open("../data/offline_msg.json", "w") as f:
-            json.dump(offline_msg, f)
+        _atomic_write_json(_OFFLINE_FILE, offline_msg)
         return mensagens
 
 def delete_message_from_offline_sender(username, sender):
     with _offline_lock:
-        if not os.path.exists("../data/offline_msg.json"):
+        if not os.path.exists(_OFFLINE_FILE):
             return
-        with open("../data/offline_msg.json", "r") as f:
+        with open(_OFFLINE_FILE, "r") as f:
             offline_msg = json.load(f)
         if username not in offline_msg:
             return
         offline_msg[username] = [m for m in offline_msg[username] if m.get("from_username") != sender]
         if not offline_msg[username]:
             del offline_msg[username]
-        with open("../data/offline_msg.json", "w") as f:
-            json.dump(offline_msg, f)
+        _atomic_write_json(_OFFLINE_FILE, offline_msg)
+
+
+_groups_lock = threading.Lock()
+
+
+def load_groups() -> dict:
+    if not os.path.exists(_GROUPS_FILE):
+        return {}
+    try:
+        with open(_GROUPS_FILE, "r") as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return {}
+
+
+def register_group(group_id, name, admin, members, sub_admin=None):
+    with _groups_lock:
+        groups = load_groups()
+        groups[group_id] = {
+            "name": name,
+            "admin": admin,
+            "sub_admin": sub_admin,
+            "members": members,
+            "needs_rekey": False,
+            "invited": [],
+        }
+        _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def add_invited_member(group_id, username):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            invited = groups[group_id].setdefault("invited", [])
+            if username not in invited:
+                invited.append(username)
+            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def is_member_invited(group_id, username) -> bool:
+    with _groups_lock:
+        group = load_groups().get(group_id)
+    if not group:
+        return False
+    return username in group.get("invited", [])
+
+
+def remove_invited_member(group_id, username):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            invited = groups[group_id].get("invited", [])
+            if username in invited:
+                invited.remove(username)
+            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def get_group(group_id):
+    with _groups_lock:
+        return load_groups().get(group_id)
+
+
+def add_member_to_group(group_id, new_member):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            if new_member not in groups[group_id]["members"]:
+                groups[group_id]["members"].append(new_member)
+                _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+                return True
+        return False
+
+
+def clear_rekey_flag(group_id):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            groups[group_id]["needs_rekey"] = False
+            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def promote_to_admin(group_id, new_admin):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            groups[group_id]["admin"] = new_admin
+            groups[group_id]["sub_admin"] = None
+            groups[group_id]["needs_rekey"] = True
+            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def delete_group(group_id):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            del groups[group_id]
+            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+
+
+def remove_member_from_group(group_id, member_to_remove):
+    with _groups_lock:
+        groups = load_groups()
+        if group_id in groups:
+            if member_to_remove in groups[group_id]["members"]:
+                groups[group_id]["members"].remove(member_to_remove)
+                # CRÍTICO: Alguém saiu, o Admin PRECISA de gerar nova chave
+                groups[group_id]["needs_rekey"] = True
+                _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+                return True
+        return False
+
+
+def register_group_control_to_offline_user(username, dados_client, from_user):
+    """Guarda um group_control offline, substituindo qualquer controlo anterior para o mesmo grupo.
+    Garante que o utilizador só processa o estado mais recente (ex: último invite) quando voltar online."""
+    with _offline_lock:
+        if os.path.exists(_OFFLINE_FILE):
+            with open(_OFFLINE_FILE, "r") as f:
+                offline_msg = json.load(f)
+        else:
+            offline_msg = {}
+
+        if username not in offline_msg:
+            offline_msg[username] = []
+
+        # Substituir qualquer group_control anterior para o mesmo grupo — o mais recente prevalece
+        group_id = dados_client.get("group_id")
+        offline_msg[username] = [
+            m for m in offline_msg[username]
+            if not (m.get("type") == "group_control" and m.get("group_id") == group_id)
+        ]
+
+        offline_msg[username].append({**dados_client, "from_username": from_user})
+        _atomic_write_json(_OFFLINE_FILE, offline_msg, indent=4)

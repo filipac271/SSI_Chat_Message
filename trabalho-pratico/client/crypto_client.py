@@ -7,9 +7,19 @@ import json
 import os
 import base64
 import socket
+import datetime
+import re
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.kdf.argon2 import Argon2id
 import getpass
+
+_USERNAME_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
+
+def validate_username(username: str) -> None:
+    """Garante que o username não contém caracteres que permitam path traversal."""
+    if not _USERNAME_RE.match(username):
+        print("Username inválido. Use apenas letras, números, _ ou - (máx. 64 caracteres).")
+        sys.exit(1)
 
 
 
@@ -24,25 +34,35 @@ sys.path.append(parent_dir)
 from common import crypto_utils
 
 
-file_path_caserver = '../certs/ca_cert.pem'
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CERTS_DIR = os.path.join(_BASE_DIR, "certs")
+file_path_caserver = os.path.join(_CERTS_DIR, "ca_cert.pem")
+
+
+def _check_cert_expiry(cert):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if cert.not_valid_before_utc > now or cert.not_valid_after_utc < now:
+        raise ValueError(
+            f"Certificado expirado ou ainda não válido "
+            f"(válido de {cert.not_valid_before_utc} até {cert.not_valid_after_utc})"
+        )
 
 
 def verify_server_certificate(ca_server_sent):
+    with open(file_path_caserver, "rb") as f:
+        server_ca = f.read()
 
-  with open(file_path_caserver, "rb") as f:
-      server_ca = f.read()
+    cert_server_original = x509.load_pem_x509_certificate(server_ca)
+    server_public_original = cert_server_original.public_key()
 
-  cert_server_original = x509.load_pem_x509_certificate(server_ca)
-
-  #ir buscar a public key ao ca original
-  server_public_original = cert_server_original.public_key()
-
-  try:
-    #assinatura, dados, algoritmo de comparacao
-    server_public_original.verify(ca_server_sent.signature ,ca_server_sent.tbs_certificate_bytes ,ec.ECDSA(hashes.SHA256()))
-    return True
-  except InvalidSignature:
-    sys.exit("Servidor não confiavel. A encerrar ligação")
+    try:
+        _check_cert_expiry(ca_server_sent)
+        server_public_original.verify(ca_server_sent.signature, ca_server_sent.tbs_certificate_bytes, ec.ECDSA(hashes.SHA256()))
+        return True
+    except ValueError as e:
+        sys.exit(f"Certificado do servidor inválido: {e}")
+    except InvalidSignature:
+        sys.exit("Servidor não confiável. A encerrar ligação.")
 
 def ask_for_other_client_server(username, derived_session_key, sock):
     pedido = {
@@ -50,15 +70,7 @@ def ask_for_other_client_server(username, derived_session_key, sock):
           "target_user": username
     }
     crypto_utils.send_message_with_session_key(sock, derived_session_key, pedido)
-    print(f"CLIENTE: A pedir o certificado de {username} ao servidor...")
-
-
-def reserve_p2p_port() -> int:
-    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    probe.bind(("0.0.0.0", 0))
-    port = probe.getsockname()[1]
-    probe.close()
-    return port
+    # print(f"CLIENTE: A pedir o certificado de {username} ao servidor...")
 
 
 def build_p2p_request_payload(target_user: str, p2p_state, state_lock) -> dict:
@@ -79,39 +91,47 @@ def ask_p2p_server(target_user: str, derived_session_key, sock, p2p_state, state
     print(f"Pedido P2P enviado para {target_user}.")
 
 
-def create_p2p_listener_socket(listen_port: int) -> socket.socket:
+def create_p2p_listener_socket(listen_ip: str = "0.0.0.0") -> tuple:
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    listener.bind(("0.0.0.0", listen_port))
+    listener.bind((listen_ip, 0))  # porta 0 → SO escolhe uma porta livre atomicamente
+    listen_port = listener.getsockname()[1]
     listener.listen()
     listener.settimeout(1.0)
-    return listener
+    return listener, listen_port
 
 def verify_other_client_certificate(cert_string):
     cert_bytes = base64.b64decode(cert_string)
-    
+
     cert_cliente = x509.load_pem_x509_certificate(cert_bytes)
-    
+
     with open(file_path_caserver, "rb") as f:
         server_ca_bytes = f.read()
-        
+
     cert_server_original = x509.load_pem_x509_certificate(server_ca_bytes)
-    
     server_public_original = cert_server_original.public_key()
-    
+
     try:
+        _check_cert_expiry(cert_cliente)
         server_public_original.verify(
             cert_cliente.signature,
             cert_cliente.tbs_certificate_bytes,
             ec.ECDSA(hashes.SHA256())
         )
         print("\n Verificação concluída: O certificado é autêntico!")
-        
         return cert_cliente
-        
+    except ValueError as e:
+        print(f"\n Certificado inválido: {e}")
+        return None
     except InvalidSignature:
-        print("\n Assinatura inválida! Possíve ataque.")
-        return None   
+        print("\n Assinatura inválida! Possível ataque.")
+        return None
+
+
+def load_client_certificate(username) -> bytes:
+    path = os.path.join(_CERTS_DIR, f"ca_{username}.pem")
+    with open(path, "rb") as f:
+        return f.read()
 
 
 
@@ -122,7 +142,7 @@ def hash_password(password: str, salt: bytes) -> bytes:
     kdf = Argon2id(
         salt=salt,
         length=32,
-        iterations=1,
+        iterations=3,
         lanes=4,
         memory_cost=64 * 1024,
         ad=None,
@@ -133,8 +153,9 @@ def hash_password(password: str, salt: bytes) -> bytes:
 
 def create_new_account_client(sock: socket.socket, derived_session_key):
     username = input("Insira o seu username: ")
-    file_path = f"../certs/pk_{username}.pem"
-    file_path_ca = f"../certs/ca_{username}.pem"
+    validate_username(username)
+    file_path = os.path.join(_CERTS_DIR, f"pk_{username}.pem")
+    file_path_ca = os.path.join(_CERTS_DIR, f"ca_{username}.pem")
     password = getpass.getpass(prompt="Insira a sua password: ")
 
     private_key_client, public_key_client = crypto_utils.create_rsa_keys()
@@ -160,7 +181,7 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
 
     crypto_utils.send_message_with_session_key(sock, derived_session_key, dados)
 
-    resposta_cifrada = sock.recv(4096)
+    resposta_cifrada = crypto_utils.recv_framed_message(sock)
     resposta_salt = json.loads(
         crypto_utils.decrypt_message(
             derived_session_key,
@@ -181,7 +202,7 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
 
     crypto_utils.send_message_with_session_key(sock, derived_session_key, dados_hash)
 
-    resposta_cifrada = sock.recv(4096)
+    resposta_cifrada = crypto_utils.recv_framed_message(sock)
     resposta_json = json.loads(
         crypto_utils.decrypt_message(
             derived_session_key,
@@ -196,7 +217,7 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
             f.write(cert_bytes)
 
         print("Registo efetuado com sucesso!")
-        return username, private_key_client, public_key_client
+        return username, private_key_client, public_key_client, cert_bytes
 
     print("Erro no registo.")
     sys.exit(1)
@@ -204,8 +225,9 @@ def create_new_account_client(sock: socket.socket, derived_session_key):
 
 def login(sock, derived_session_key):
     username = input("Insira o seu username: ")
+    validate_username(username)
     password = getpass.getpass(prompt="Insira a sua password: ")
-    file_path = f"../certs/pk_{username}.pem"
+    file_path = os.path.join(_CERTS_DIR, f"pk_{username}.pem")
     dados_login = {
         "type": "login",
         "username": username
@@ -213,7 +235,7 @@ def login(sock, derived_session_key):
 
     crypto_utils.send_message_with_session_key(sock, derived_session_key, dados_login)
 
-    resposta_cifrada = sock.recv(1024)
+    resposta_cifrada = crypto_utils.recv_framed_message(sock)
     resposta_salt = json.loads(
         crypto_utils.decrypt_message(
             derived_session_key,
@@ -232,7 +254,7 @@ def login(sock, derived_session_key):
     }
     crypto_utils.send_message_with_session_key(sock, derived_session_key, dados_hash)
 
-    resposta_cifrada = sock.recv(1024)
+    resposta_cifrada = crypto_utils.recv_framed_message(sock)
     resposta_json = json.loads(
         crypto_utils.decrypt_message(
             derived_session_key,
@@ -250,8 +272,9 @@ def login(sock, derived_session_key):
             password=password.encode("utf-8")
         )
     public_key_client = private_key_client.public_key()
+    client_cert_pem = load_client_certificate(username)
     print("\nLogin efetuado com sucesso!")
-    return username, private_key_client, public_key_client
+    return username, private_key_client, public_key_client, client_cert_pem
 
 
 
@@ -268,3 +291,13 @@ def re_send_ec_keys(sock, derived_session_key, state_lock):
     crypto_utils.send_message_with_session_key(sock, derived_session_key, dados)
 
     return new_ec_public_key, new_ec_private_key
+
+def create_group_key_aes():
+    key = os.urandom(32)
+
+    return key
+
+
+def cipher_group_msg(group_key, members):
+    pass
+    
