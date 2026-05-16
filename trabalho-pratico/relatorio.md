@@ -2,7 +2,7 @@
 
 ## 1. Introdução
 
-Este trabalho tem como objetivo o desenvolvimento de um sistema de comunicação seguro entre clientes, com suporte a mensagens privadas, canais peer-to-peer diretos e grupos. A segurança é o eixo central do projeto: toda a comunicação é cifrada de ponta a ponta, a identidade de cada participante é verificada criptograficamente, e foram implementados mecanismos de forward secrecy que garantem que o comprometimento de uma chave não expõe totalmente sessões passadas. O servidor funciona como intermediário que encaminha as comunicaçõoes, mas nunca tem acesso ao conteúdo das mensagens trocadas entre clientes.
+Este trabalho tem como objetivo o desenvolvimento de um sistema de comunicação seguro entre clientes, com suporte a mensagens privadas, canais peer-to-peer e grupos. A segurança é o eixo central do projeto: toda a comunicação é cifrada de ponta a ponta, a identidade de cada participante é verificada criptograficamente, e foram implementados mecanismos de forward secrecy que garantem que o comprometimento de uma chave não expõe totalmente sessões passadas. O servidor funciona como intermediário que encaminha as comunicaçõoes, mas nunca tem acesso ao conteúdo das mensagens trocadas entre clientes.
 
 ---
 
@@ -49,7 +49,7 @@ Quando um novo cliente se regista, o processo envolve as seguintes etapas:
 
 3. O servidor gera um **salt aleatório de 16 bytes** (`os.urandom(16)`) e envia-o ao cliente.
 
-4. O cliente deriva um hash da password usando **Argon2id** com os parâmetros `memory_cost=64 MB, iterations=3, lanes=4, length=32 bytes`. O Argon2id foi escolhido por ser resistente a diveersos ataques. O valor de 3 iterações corresponde ao mínimo recomendado pela OWASP para Argon2id.
+4. O cliente deriva um hash da password usando **Argon2id** com os parâmetros `memory_cost=64 MB, iterations=3, lanes=4, length=32 bytes`. O Argon2id foi escolhido por ser resistente a diversos ataques. O valor de 3 iterações corresponde ao mínimo recomendado pela OWASP para Argon2id.
 
 5. O cliente envia apenas o hash (nunca a password em claro) ao servidor, que o guarda em `data/users.json` juntamente com o salt.
 
@@ -174,7 +174,7 @@ Quando um membro aceita o convite (`/aceitar <nome>`), o servidor verifica que e
 - Uma **assinatura RSA-PSS** sobre `(group_id + username_destino + Kg_cifrada)`, feita com a chave privada do admin.
 - O **certificado X.509 do próprio admin**, incluído no payload da mensagem.
 
-Este último ponto é importante: o membro receptor não precisa de fazer uma viagem adicional ao servidor para obter o certificado do admin. Em vez disso, verifica diretamente o certificado incluído na mensagem contra a CA local, extrai a chave pública do admin a partir desse certificado verificado, e só então valida a assinatura. Isto fecha um possível vector de substituição de chave pública — o membro nunca usa uma chave pública que não tenha sido validada pela CA.
+Este último ponto é importante: o membro receptor não precisa de fazer uma viagem adicional ao servidor para obter o certificado do admin. Em vez disso, verifica diretamente o certificado incluído na mensagem contra a CA local, extrai a chave pública do admin a partir desse certificado verificado, e só então valida a assinatura. Isto fecha um possível vector de substituição de chave pública. O membro nunca usa uma chave pública que não tenha sido validada pela CA.
 
 O processo completo no lado do membro:
 
@@ -220,7 +220,7 @@ Nos canais P2P e na sessão cliente-servidor, a rotação de chave é desencadea
 
 2. **Complexidade de sincronização.** Membros podem estar offline no momento em que a rotação é desencadeada. Um protocolo de rotação periódica teria de lidar com entrega diferida da nova chave, garantindo que mensagens enviadas entre a rotação e a entrega ao membro offline ainda são decifráveis, o que introduz complexidade de gestão de estado idêntica (ou superior) ao mecanismo de `needs_rekey` já implementado.
 
-3. **Os eventos críticos já estão cobertos.** A propriedade de segurança mais relevante em grupos é garantir que um membro removido **não acede a mensagens futuras** — e isso está assegurado pela rotação obrigatória após saída/expulsão. A rotação periódica por contagem de mensagens adicionaria custo operacional sem cobrir o caso de ameaça principal.
+3. **Os eventos críticos já estão cobertos.** A propriedade de segurança mais relevante em grupos é garantir que um membro removido **não acede a mensagens futuras**, e isso está assegurado pela rotação obrigatória após saída/expulsão. A rotação periódica por contagem de mensagens adicionaria custo operacional sem cobrir o caso de ameaça principal.
 
 O admin pode ainda iniciar uma rotação manual a qualquer momento com `/rekey`, o que cobre cenários como suspeita de comprometimento da Kg sem alteração de membros.
 
@@ -302,7 +302,7 @@ A chave de grupo Kg não é permanente: sempre que a composição do grupo muda 
 
 ## 13. Permissões do Sistema de Ficheiros
 
-Os ficheiros sensíveis produzidos pelo sistema (chaves privadas, hashes de passwords, dados de grupo) são guardados localmente  projeto. Num ambiente de produção ou numa máquina partilhada, as permissões destes ficheiros deveriam ser restringidas ao utilizador proprietário:
+Os ficheiros sensíveis produzidos pelo sistema (chaves privadas, hashes de passwords, dados de grupo) são guardados localmente no projeto. Num ambiente de produção ou numa máquina partilhada, as permissões destes ficheiros deveriam ser restringidas ao utilizador proprietário:
 
 | Ficheiro | Permissão  | Justificação                                                                                     |
 | ------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------ |
