@@ -275,6 +275,7 @@ def main() -> None:
     print(f"Servidor à escuta em {HOST}:{PORT} ...")
     passphrase = getpass.getpass(prompt='Enter server password: ')
     server_pk, server_ca = ca.verify_server_info(passphrase)
+    user_story.init_users_key(passphrase)
 
     try:
         while True:
