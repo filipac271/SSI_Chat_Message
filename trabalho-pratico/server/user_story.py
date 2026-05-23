@@ -3,9 +3,57 @@ import tempfile
 import hmac
 import threading
 from cryptography import x509
-from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import serialization, hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import json
 import base64
+
+# Chave AES-256 derivada da passphrase do servidor usada para cifrar users.json em repouso.
+# Inicializada em init_users_key() antes de qualquer acesso ao ficheiro.
+_users_key: bytes | None = None
+
+
+def init_users_key(passphrase: str) -> None:
+    """Deriva a chave AES-256 para cifrar users.json a partir da passphrase do servidor."""
+    global _users_key
+    _users_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"users-file-key",
+    ).derive(passphrase.encode("utf-8"))
+
+
+def _encrypt_users(data: dict) -> bytes:
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_users_key).encrypt(nonce, json.dumps(data).encode("utf-8"), b"users-file")
+    return nonce + ciphertext
+
+
+def _decrypt_users(raw: bytes) -> dict:
+    nonce, ciphertext = raw[:12], raw[12:]
+    plaintext = AESGCM(_users_key).decrypt(nonce, ciphertext, b"users-file")
+    return json.loads(plaintext.decode("utf-8"))
+
+
+def _atomic_write_users(data: dict) -> None:
+    """Escreve users.json cifrado de forma atómica."""
+    abs_path = os.path.abspath(_USERS_FILE)
+    dir_name = os.path.dirname(abs_path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='wb', dir=dir_name, delete=False, suffix='.tmp') as tmp:
+            tmp.write(_encrypt_users(data))
+            tmp_path = tmp.name
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DATA_DIR = os.path.join(_BASE_DIR, "data")
@@ -44,11 +92,25 @@ _offline_lock = threading.Lock()
 def _load_users() -> dict:
     if not os.path.exists(_USERS_FILE):
         return {}
-    try:
-        with open(_USERS_FILE, "r") as f:
-            return json.load(f)
-    except json.JSONDecodeError:
-        return {}
+    if _users_key is not None:
+        with open(_USERS_FILE, "rb") as f:
+            raw = f.read()
+        try:
+            return _decrypt_users(raw)
+        except Exception:
+            # Migração: ficheiro ainda em JSON claro — re-encripta imediatamente
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                _atomic_write_users(data)
+                return data
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return {}
+    else:
+        try:
+            with open(_USERS_FILE, "r") as f:
+                return json.load(f)
+        except json.JSONDecodeError:
+            return {}
 
 
 
@@ -67,7 +129,7 @@ def register_client(username, salt: bytes, password_hash: bytes, client_cert):
             "salt": base64.b64encode(salt).decode("utf-8"),
             "certificate": base64.b64encode((client_cert).public_bytes(serialization.Encoding.PEM)).decode("utf-8")
         }
-        _atomic_write_json(_USERS_FILE, users)
+        _atomic_write_users(users)
 
 
 
