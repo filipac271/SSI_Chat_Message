@@ -10,9 +10,9 @@ Este trabalho tem como objetivo o desenvolvimento de um sistema de comunicação
 
 O sistema é composto por três módulos principais:
 
-- **`server/`** — servidor TCP que autentica clientes, emite certificados e reencaminha mensagens cifradas.
-- **`client/`** — cliente interativo que gere toda a criptografia de ponta a ponta localmente.
-- **`common/`** — módulos partilhados de criptografia (`crypto_utils.py`) e de lógica P2P (`p2p_utils.py`).
+- **`server/`** - servidor TCP que autentica clientes, emite certificados e reencaminha mensagens cifradas.
+- **`client/`** - cliente interativo que gere toda a criptografia de ponta a ponta localmente.
+- **`common/`** - módulos partilhados de criptografia (`crypto_utils.py`) e de lógica P2P (`p2p_utils.py`).
 
 A comunicação usa TCP simples com um protocolo de mensagens com prefixo de comprimento, o que evita problemas de fragmentação de pacotes. O recetor valida o comprimento declarado antes de alocar memória, rejeitando mensagens superiores a 10 MB, o que previne ataques de exaustão de memória por um cliente malicioso.
 
@@ -20,10 +20,10 @@ A comunicação usa TCP simples com um protocolo de mensagens com prefixo de com
 
 O cliente corre quatro threads concorrentes:
 
-- **`send_loop`** — lê comandos do terminal e envia mensagens ao servidor ou ao peer P2P.
-- **`receive_loop`** — aguarda e processa mensagens vindas do servidor (reencaminhadas ou de controlo).
-- **`p2p_listener_loop`** — corre em permanência a aguardar ligações TCP diretas de outros clientes.
-- **`p2p_receive_loop`** — arranca apenas quando uma sessão P2P fica ativa, e lê mensagens do canal direto.
+- **`send_loop`** - lê comandos do terminal e envia mensagens ao servidor ou ao peer P2P.
+- **`receive_loop`** - aguarda e processa mensagens vindas do servidor (reencaminhadas ou de controlo).
+- **`p2p_listener_loop`** - corre em permanência a aguardar ligações TCP diretas de outros clientes.
+- **`p2p_receive_loop`** - arranca apenas quando uma sessão P2P fica ativa, e lê mensagens do canal direto.
 
 A sincronização é feita com dois locks: `state_lock` protege todo o estado partilhado (conversa ativa, chaves de grupo, estado P2P, inbox), e `print_lock` garante que o output de threads diferentes não se mistura no terminal. Um `threading.Event` chamado `ready` impede que o `receive_loop` comece a processar mensagens antes do `send_loop` estar inicializado e ter mostrado o menu ao utilizador.
 
@@ -43,7 +43,7 @@ O certificado raiz do servidor (auto-assinado) inclui a extensão `BasicConstrai
 
 Quando um novo cliente se regista, o processo envolve as seguintes etapas:
 
-1. O cliente gera localmente um par de chaves RSA-2048 (chave pública/privada). A chave privada é **imediatamente cifrada com a password do utilizador** e guardada em disco, nunca sendo transmitida pela rede.
+1. O cliente gera localmente um par de chaves RSA-2048 (chave pública/privada). A chave privada é **imediatamente cifrada com a password do utilizador** e guardada em disco, e nunca transmitida pela rede.
 
 2. O cliente envia a chave pública ao servidor (já sobre o canal cifrado com a session key — ver secção 4).
 
@@ -51,7 +51,7 @@ Quando um novo cliente se regista, o processo envolve as seguintes etapas:
 
 4. O cliente deriva um hash da password usando **Argon2id** com os parâmetros `memory_cost=64 MB, iterations=3, lanes=4, length=32 bytes`. O Argon2id foi escolhido por ser resistente a diversos ataques. O valor de 3 iterações corresponde ao mínimo recomendado pela OWASP para Argon2id.
 
-5. O cliente envia apenas o hash (nunca a password em claro) ao servidor, que o guarda em `data/users.json` juntamente com o salt.
+5. O cliente envia apenas o hash (nunca a password em claro) ao servidor, que o guarda em `data/users.json` juntamente com o salt. Este ficheiro é **cifrado em repouso** com AES-256-GCM usando uma chave derivada da passphrase do servidor via HKDF-SHA256 (`info=b"users-file-key"`). A mesma passphrase pedida no arranque para desbloquear a chave privada da CA serve para derivar deterministicamente esta chave, sem necessidade de armazenar ou pedir informação adicional. Assim, mesmo com acesso físico ao sistema de ficheiros, o ficheiro não é legível sem conhecer a passphrase do servidor.
 
 6. O servidor emite um **certificado X.509 para o cliente**, assinado com a chave privada da CA, contendo a chave pública RSA do cliente e o seu username como `CommonName`. Este certificado é enviado ao cliente e guardado localmente.
 
@@ -77,12 +77,10 @@ Antes de qualquer autenticação ou troca de mensagens, cliente e servidor estab
 
 O protocolo de handshake é o seguinte:
 
-1. O servidor envia o seu certificado X.509 ao cliente.
-2. O cliente verifica o certificado contra a CA local.
-3. O cliente gera um par de chaves EC efémero (SECP256R1) e envia a chave pública ao servidor.
-4. O servidor gera o seu próprio par de chaves EC efémero e envia a chave pública ao cliente.
-5. Ambos calculam o segredo partilhado ECDH: `shared_secret = private_key.exchange(ECDH(), peer_public_key)`.
-6. O segredo é expandido para uma chave AES-256 usando **HKDF-SHA256** com `info=b'ecdh-session-key'` e um salt derivado de ambas as chaves públicas efémeras: `SHA-256(sorted([my_pub_bytes, peer_pub_bytes]))`. O uso de `sorted()` garante que ambos os lados produzem o mesmo salt independentemente da sua perspetiva (quem é "my" e quem é "peer"). 
+1. O cliente gera um par de chaves EC efémero (SECP256R1) e envia a chave pública ao servidor.
+2. O servidor gera o seu próprio par de chaves EC efémero e envia a chave pública ao cliente.
+3. Ambos calculam o segredo partilhado ECDH: `shared_secret = private_key.exchange(ECDH(), peer_public_key)`.
+4. O segredo é expandido para uma chave AES-256 usando **HKDF-SHA256** com `info=b'ecdh-session-key'` e um salt derivado de ambas as chaves públicas efémeras: `SHA-256(sorted([my_pub_bytes, peer_pub_bytes]))`. O uso de `sorted()` garante que ambos os lados produzem o mesmo salt independentemente da sua perspetiva (quem é "my" e quem é "peer"). 
 
 Como resultado, a `derived_session_key` cifra toda a comunicação subsequente com **AES-256-GCM** usando dados autenticados adicionais (`aad=b"session-msg"`), que vinculam cada ciphertext ao contexto de sessão e impedem a reutilização de ciphertexts entre contextos diferentes. Como ambas as chaves efémeras são descartadas após o handshake, o servidor não pode reconstruir a chave de sessão de uma sessão passada.
 
@@ -103,22 +101,37 @@ Este handshake mútuo garante que nenhum dos lados aceita uma chave pública sem
 
 ## 6. Mensagens Cliente-a-Cliente via Servidor
 
-O servidor reencaminha mensagens entre clientes, mas **nunca tem acesso ao seu conteúdo**. O mecanismo usado é uma cifra híbrida:
+A comunicação entre clientes usa uma **estrutura em duas camadas** que separa o que o servidor precisa de saber (a identidade do destinatário, para poder encaminhar) do que o servidor não deve poder ler (o conteúdo da mensagem).
+
+### 6.1 Camada exterior — cifra de sessão (cliente → servidor)
+
+Toda a comunicação entre um cliente e o servidor é cifrada com a **session key AES-256-GCM** estabelecida durante o handshake ECDH (secção 4). Isto inclui as mensagens destinadas a outros clientes: antes de serem enviadas pela rede, são embrulhadas com a session key do remetente.
+
+O servidor **decifra esta camada exterior** com a session key do remetente para ter acesso ao **header** da mensagem — essencialmente os metadados de routing: tipo de mensagem, username do destinatário, e os dois ciphertexts end-to-end. Sem esta decifra, o servidor não saberia para quem reencaminhar.
+
+### 6.2 Camada interior — cifra de ponta a ponta (remetente → destinatário)
+
+O conteúdo da mensagem em si é protegido com uma **cifra híbrida** que o servidor não consegue decifrar:
 
 1. O remetente gera uma **chave AES-256 efémera** (`os.urandom(32)`) para cada mensagem.
-2. A mensagem é cifrada com AES-256-GCM usando essa chave efémera.
-3. A chave efémera é cifrada com a **chave pública RSA do destinatário** .
-4. O pacote enviado ao servidor contém apenas os dois ciphertexts: `mensagem` (AES-GCM) e `symmetric_key_encrypted` (RSA-OAEP).
+2. A mensagem é cifrada com AES-256-GCM usando essa chave efémera → `mensagem` (ciphertext AES-GCM).
+3. A chave efémera é cifrada com a **chave pública RSA do destinatário** (RSA-OAEP) → `symmetric_key_encrypted`.
 
-O servidor vê apenas dados cifrados e limita-se a reencaminhar o pacote intacto ao destinatário, que usa a sua chave privada RSA (que nunca sai do seu dispositivo) para desencriptar a chave efémera e depois a mensagem.
+Estes dois ciphertexts fazem parte do header que o servidor vê após decifrar a camada exterior, mas **não os consegue interpretar**: `symmetric_key_encrypted` só pode ser decifrado pela chave privada RSA do destinatário (que nunca sai do dispositivo deste), e `mensagem` só pode ser decifrado com a chave efémera que está dentro de `symmetric_key_encrypted`.
 
-Antes de enviar a primeira mensagem, o remetente precisa de obter e verificar o certificado do destinatário, o que garante que a chave pública RSA usada pertence genuinamente ao utilizador identificado pelo servidor.
+### 6.3 Encaminhamento e receção
+
+Após extrair o username do destinatário do header, o servidor **reencaminha os dois ciphertexts intactos** ao destinatário, embrulhados agora na session key deste (canal servidor → destinatário). O destinatário decifra a camada de sessão, obtém o header, e usa a sua chave privada RSA para desencriptar a chave efémera e, com ela, a mensagem.
+
+Em suma: o servidor vê *quem fala com quem* (metadados de routing inevitáveis para o encaminhamento), mas **nunca tem acesso ao conteúdo das mensagens nem à chave efémera que as cifra**.
+
+Antes de enviar a primeira mensagem, o remetente precisa de obter e verificar o certificado do destinatário (secção 5), o que garante que a chave pública RSA usada pertence genuinamente ao utilizador identificado pelo servidor.
 
 ---
 
 ## 7. Canal Peer-to-Peer Direto
 
-Para conversas que não devem sequer passar pelo servidor (nem cifradas), foi implementado um canal P2P direto entre clientes.
+Para conversas que não devem sequer passar pelo servidor, foi implementado um canal P2P direto entre clientes.
 
 ### 7.1 Negociação via servidor
 
@@ -139,7 +152,19 @@ A primeira mensagem enviada pelo `connector` é um `p2p_hello` **já cifrado com
 
 ### 7.3 Rotação de chaves P2P
 
-Para manter forward secrecy durante uma sessão P2P longa, é implementada **rotação periódica de chave**: a cada `p2p_key_interval` mensagens enviadas, o iniciador da rotação gera um novo par EC efémero, envia a chave pública cifrada com a chave atual, e aguarda o ACK do peer com a chave pública deste. Ambos derivam a nova chave ECDH e descartam a anterior. O ACK é enviado com a chave **antiga** (antes da atualização), garantindo que mensagens enviadas pelo peer antes de processar a rotação ainda são decifráveis.
+Para manter forward secrecy durante uma sessão P2P longa, é implementada **rotação periódica de chave**. Esta rotação ocorre **exclusivamente entre os dois clientes**, diretamente pelo socket P2P - o servidor não é contactado nem tem qualquer papel neste processo.
+
+O protocolo de rotação é o seguinte:
+
+1. Após enviar `p2p_key_interval` mensagens, o iniciador gera um novo par EC efémero (`new_private`, `new_public`).
+2. Guarda `new_private` em `pending_p2p_ec_private_key` (ainda não deriva a nova chave - mantém a chave atual ativa enquanto não receber resposta).
+3. Envia ao peer, **cifrado com a chave atual**, uma mensagem `p2p_key_rotation` contendo a nova chave pública EC.
+4. O peer recebe a mensagem, gera também um novo par EC efémero e deriva imediatamente a nova chave partilhada: `ECDH(own_new_private, initiator_new_public)` + HKDF.
+5. O peer envia ao iniciador um `p2p_key_rotation_ack` com a sua nova chave pública, **cifrado com a chave antiga** (antes de a substituir). Isto garante que o iniciador consegue decifrar o ACK mesmo que tenha enviado mensagens entre o `p2p_key_rotation` e o ACK.
+6. Após enviar o ACK, o peer atualiza a sua `shared_key` para a nova chave e descarta a anterior.
+7. O iniciador recebe o ACK, deriva a nova chave: `ECDH(pending_new_private, peer_new_public)` + HKDF, atualiza a `shared_key` e apaga `pending_p2p_ec_private_key`.
+
+A partir deste momento, toda a comunicação P2P usa a nova chave. As chaves efémeras anteriores são descartadas por ambos os lados, pelo que mesmo que a chave de sessão atual fosse comprometida, as mensagens trocadas anteriormente não seriam afetadas.
 
 ---
 
@@ -153,7 +178,7 @@ Após o utilizador ler as mensagens de um determinado remetente (comando `/ler`)
 
 Mensagens de grupo também são guardadas offline e entregues da mesma forma, sendo decifradas com a chave de grupo (Kg) correspondente.
 
-Todas as escritas nos ficheiros de estado persistente (`users.json`, `offline_msg.json`, `groups.json`, `history_*.json`) são feitas de forma atómica: o novo conteúdo é escrito num ficheiro temporário no mesmo diretório e só depois movido para o destino final com `os.replace()`. Esta operação é atómica ao nível do sistema de ficheiros, pelo que uma falha no meio da escrita nunca deixa um ficheiro parcialmente corrompido — o leitor vê sempre o estado anterior ou o novo estado completo.
+Todas as escritas nos ficheiros de estado persistente (`users.json`, `offline_msg.json`, `groups.json`, `history_*.json`) são feitas de forma atómica: o novo conteúdo é escrito num ficheiro temporário no mesmo diretório e só depois movido para o destino final com `os.replace()`. Esta operação é atómica ao nível do sistema de ficheiros, pelo que uma falha no meio da escrita nunca deixa um ficheiro parcialmente corrompido - o leitor vê sempre o estado anterior ou o novo estado completo.
 
 ---
 
@@ -187,7 +212,9 @@ Este processo garante autenticidade (a Kg vem de facto do admin certificado pela
 
 ### 9.3 Mensagens de grupo
 
-As mensagens de grupo são cifradas com AES-256-GCM usando a Kg, com `aad=group_id.encode()` como dados autenticados adicionais. O uso do `group_id` como AAD vincula criptograficamente cada ciphertext ao grupo específico: um ciphertext de um grupo não pode ser apresentado num grupo diferente, pois a autenticação GCM falharia com um AAD diferente. O servidor distribui a mensagem cifrada a todos os membros presentes. Cada membro usa a sua cópia local de Kg para decifrar. O servidor nunca tem acesso ao conteúdo.
+As mensagens de grupo são cifradas com AES-256-GCM usando a Kg. O servidor distribui o ciphertext a todos os membros presentes; cada membro usa a sua cópia local de Kg para decifrar. O servidor nunca tem acesso ao conteúdo.
+
+Na cifra é usado `aad=group_id.encode()`. O AAD é incluído no cálculo da tag de autenticação do GCM mas não é cifrado — é dados que ambos os lados (remetente e destinatário) conhecem e concordam. A razão de usar o `group_id` como AAD prende-se com o seguinte: imagine que dois grupos distintos partilham acidentalmente a mesma Kg (improvável, mas possível em teoria). Sem AAD, um ciphertext cifrado no grupo A seria válido no grupo B — um membro malicioso poderia reencaminhar uma mensagem de um grupo para outro e ela seria decifrada e aceite sem qualquer erro. Com o `group_id` como AAD, a tag de autenticação cobre também o identificador do grupo: ao decifrar, o GCM verifica que o AAD com que o ciphertext foi produzido é exactamente o `group_id` do grupo onde está a ser apresentado. Se não coincidir, a decifra falha e a mensagem é rejeitada.
 
 ### 9.4 Dinâmica de Admin e Sub-admin
 
@@ -195,28 +222,28 @@ O primeiro membro da lista de convites iniciais é designado **sub-admin**. Se o
 
 O admin tem poderes exclusivos de gestão:
 
-- `/add_membro <grupo> <user>` — envia convite a um novo membro.
-- `/expulsar <grupo> <user>` — remove um membro do grupo.
-- `/rekey <grupo>` — regenera a chave de grupo.
+- `/add_membro <grupo> <user>` - envia convite a um novo membro.
+- `/expulsar <grupo> <user>` - remove um membro do grupo.
+- `/rekey <grupo>` - regenera a chave de grupo.
 
-### 9.5 Rekey (renovação de chave)
+### 9.5 Rekey (rotação de chave)
 
 Sempre que um membro sai ou é expulso, o servidor marca o grupo com `needs_rekey = True`. Enquanto este flag estiver ativo, o servidor bloqueia o envio de novas mensagens nesse grupo, notificando o remetente com um `group_msg_blocked`. Isto força o admin a executar o rekey antes de retomar a comunicação.
 
 O processo de rekey:
 
-1. Admin usa `/rekey <grupo>` — o servidor responde com a lista atual de membros e limpa o flag `needs_rekey`.
+1. Admin usa `/rekey <grupo>` - o servidor responde com a lista atual de membros e limpa o flag `needs_rekey`.
 2. O admin gera uma nova Kg aleatória localmente.
 3. A nova Kg é **persistida em disco imediatamente** (cifrada com a chave pública RSA do próprio admin), para sobreviver a um reinício da aplicação.
 4. Para cada membro, o admin obtém o certificado, verifica-o, cifra a nova Kg com a chave pública do membro e envia-a assinada.
 
 Se o admin estava offline quando um membro saiu, ao fazer login recebe uma notificação `rekey_required` para todos os grupos que precisam de nova chave.
 
-### 9.6 Rotação de chave de grupo por contagem de mensagens — decisão de design
+### 9.6 Rotação de chave de grupo por contagem de mensagens - decisão de design
 
 Nos canais P2P e na sessão cliente-servidor, a rotação de chave é desencadeada automaticamente após um número fixo de mensagens (`p2p_key_interval` e `ephemeral_key_interval`, respetivamente). Para grupos, optou-se por um modelo **event-driven** (saída ou expulsão de membro) em vez de **message-driven**, por três razões:
 
-1. **Custo de distribuição assimétrico.** Numa sessão P2P a rotação envolve apenas dois participantes. Num grupo com _n_ membros, o admin teria de re-encriptar a nova Kg com a chave pública RSA de cada membro individualmente (RSA-OAEP) e distribuir _n_ pacotes cifrados — o custo cresce linearmente com a dimensão do grupo.
+1. **Custo de distribuição assimétrico.** Numa sessão P2P a rotação envolve apenas dois participantes. Num grupo com _n_ membros, o admin teria de re-encriptar a nova Kg com a chave pública RSA de cada membro individualmente (RSA-OAEP) e distribuir _n_ pacotes cifrados - o custo cresce linearmente com a dimensão do grupo.
 
 2. **Complexidade de sincronização.** Membros podem estar offline no momento em que a rotação é desencadeada. Um protocolo de rotação periódica teria de lidar com entrega diferida da nova chave, garantindo que mensagens enviadas entre a rotação e a entrega ao membro offline ainda são decifráveis, o que introduz complexidade de gestão de estado idêntica (ou superior) ao mecanismo de `needs_rekey` já implementado.
 
@@ -226,13 +253,13 @@ O admin pode ainda iniciar uma rotação manual a qualquer momento com `/rekey`,
 
 ### 9.7 Histórico de grupo
 
-O histórico de mensagens de grupo é guardado localmente, cifrado com a mesma chave de histórico do utilizador (ver secção 9). Para garantir que um membro não vê mensagens anteriores à sua entrada no grupo, cada entrada no grupo fica associada a um timestamp (`joined_at`). Ao abrir o histórico de um grupo, apenas as mensagens com timestamp posterior ao `joined_at` são apresentadas.
+O histórico de mensagens de grupo é guardado localmente, cifrado com a mesma chave de histórico do utilizador. Para garantir que um membro não vê mensagens anteriores à sua entrada no grupo, cada entrada no grupo fica associada a um timestamp (`joined_at`). Ao abrir o histórico de um grupo, apenas as mensagens com timestamp posterior ao `joined_at` são apresentadas.
 
 ---
 
 ## 10. Histórico de Conversas
 
-Todas as mensagens — privadas e de grupo — são guardadas localmente no ficheiro `history_<username>.json`. Este ficheiro tem a seguinte estrutura:
+Todas as mensagens - privadas e de grupo - são guardadas localmente no ficheiro `history_<username>.json`. Este ficheiro tem a seguinte estrutura:
 
 ```json
 {
@@ -267,9 +294,13 @@ O handshake inicial entre cliente e servidor usa exclusivamente chaves EC eféme
 
 Para sessões longas, é implementada a rotação da `derived_session_key`: a cada `ephemeral_key_interval` mensagens enviadas pelo cliente, este gera um novo par EC efémero e envia a nova chave pública ao servidor. O servidor responde com a sua nova chave pública efémera. Ambos derivam uma nova session key com ECDH+HKDF e descartam a anterior. A partir desse momento, toda a comunicação usa a nova chave, limitando a quantidade de tráfego exposta caso uma session key intermédia seja comprometida.
 
+**Rotação por contagem de mensagens, não por tempo.** A rotação é desencadeada pelo número de mensagens enviadas e não por um intervalo temporal. A razão é que o que interessa limitar é a quantidade de ciphertext cifrado com a mesma chave — não o tempo decorrido. Uma sessão inativa durante horas mas com poucas mensagens trocadas não representa maior risco do que uma sessão recém-iniciada; pelo contrário, uma sessão com muitas mensagens num curto intervalo beneficia de rotação frequente independentemente do tempo. A contagem de mensagens é também mais simples de implementar corretamente em ambiente multi-thread, sem necessidade de timers ou sincronização adicional.
+
+**Escolha de `ephemeral_key_interval = 2`.** O intervalo foi definido como 2 mensagens, o valor mais agressivo que faz sentido acima de 1 (rotação a cada mensagem seria equivalente a gerar uma nova sessão por mensagem, sem ganho adicional dado que as chaves simétricas por mensagem no chat 1:1 já cobrem esse caso). Com `n = 2`, o volume máximo de tráfego exposto por chave de sessão é mínimo, maximizando a granularidade da forward secrecy: um atacante que comprometa uma session key intermédia acede no máximo a 2 mensagens antes de a chave ser substituída.
+
 ### 11.3 Chave simétrica por mensagem (chat 1:1)
 
-Nas mensagens privadas entre clientes, é gerada uma **chave AES-256 aleatória por mensagem** (`os.urandom(32)`). Esta chave efémera é usada para cifrar o conteúdo e depois descartada. Mesmo que a chave privada RSA de longo prazo de um utilizador fosse comprometida no futuro, um atacante com acesso ao tráfego passado ainda teria de quebrar cada chave efémera individualmente — o que é computacionalmente inviável.
+Nas mensagens privadas entre clientes, é gerada uma **chave AES-256 aleatória por mensagem** (`os.urandom(32)`). Esta chave efémera é usada para cifrar o conteúdo e depois descartada. Mesmo que a chave privada RSA de longo prazo de um utilizador fosse comprometida no futuro, um atacante com acesso ao tráfego passado ainda teria de quebrar cada chave efémera individualmente - o que é computacionalmente inviável.
 
 ### 11.4 Rotação de chave na sessão P2P
 
@@ -294,6 +325,7 @@ A chave de grupo Kg não é permanente: sempre que a composição do grupo muda 
 | Cifra de chave efémera/Kg (key wrapping) | RSA-OAEP SHA-256                               |
 | Assinatura da entrega de Kg              | RSA-PSS SHA-256                                |
 | Hash de password                         | Argon2id (64 MB, 3 iter, 4 lanes)              |
+| Cifra de `users.json` em repouso         | AES-256-GCM (chave via HKDF-SHA256)            |
 | Comparação de hashes                     | `hmac.compare_digest` (tempo constante)        |
 | Certificados                             | X.509 v3 assinados com ECDSA SHA-256           |
 | Verificação de certificados              | Assinatura ECDSA + validade temporal           |
@@ -302,15 +334,27 @@ A chave de grupo Kg não é permanente: sempre que a composição do grupo muda 
 
 ## 13. Permissões do Sistema de Ficheiros
 
-Os ficheiros sensíveis produzidos pelo sistema (chaves privadas, hashes de passwords, dados de grupo) são guardados localmente no projeto. Num ambiente de produção ou numa máquina partilhada, as permissões destes ficheiros deveriam ser restringidas ao utilizador proprietário:
+Em sistemas Unix, as permissões de ficheiro controlam quem pode ler, escrever ou executar cada ficheiro, separadamente para o proprietário, o grupo e os restantes utilizadores. A notação octal resume as três categorias: `600` significa leitura e escrita apenas para o proprietário (nenhum acesso para grupo ou outros); `644` acrescenta leitura para todos; `700` aplica o mesmo princípio a diretórios, impedindo que outros utilizadores listem o seu conteúdo mesmo que conheçam o caminho.
 
-| Ficheiro | Permissão  | Justificação                                                                                     |
-| ------------------------------------------- | --------------------- | ------------------------------------------------------------------------------------------------ |
-| `certs/ca_pkey.pem`                         | `600`                 | Chave privada da CA — comprometimento permite forjar qualquer certificado de cliente             |
-| `certs/pk_*.pem`                            | `600`                 | Chaves privadas dos clientes — protegidas por password, mas não devem ser legíveis por terceiros |
-| `data/users.json`                           | `600`                 | Contém hashes Argon2id de passwords — acesso permite ataques de dicionário offline               |
-| `data/offline_msg.json`, `data/groups.json` | `600`                 | Metadados de sessão — não contêm conteúdo em claro mas revelam grafo social                      |
-| `certs/ca_cert.pem`, `certs/ca_*.pem`       | `644`                 | Certificados públicos — podem ser partilhados livremente                                         |
-| `data/`, `certs/`                           | `700`                 | Impede listagem do conteúdo por outros utilizadores                                              |
+Num ambiente de produção ou numa máquina partilhada, os ficheiros sensíveis do sistema deveriam ter as seguintes permissões:
+
+| Ficheiro | Permissão | Justificação |
+| ------------------------------------------- | --------- | ------------ |
+| `certs/ca_pkey.pem`                         | `600`     | Chave privada da CA, cifrada com a passphrase do servidor. `600` garante que nenhum outro utilizador do sistema consegue sequer ler o ficheiro — a passphrase não basta se o ficheiro for exfiltrado, mas remove esse vetor. O comprometimento desta chave permitiria forjar certificados de qualquer cliente. |
+| `certs/pk_*.pem`                            | `600`     | Chaves privadas dos clientes, cifradas com a password de cada utilizador. A cifra protege o conteúdo, mas `600` impede que outros processos ou utilizadores copiem o ficheiro e tentem ataques de dicionário offline sobre a password. |
+| `data/users.json`                           | `600`     | Cifrado com AES-256-GCM (chave derivada da passphrase do servidor). Mesmo cifrado, `600` aplica defesa em profundidade: um atacante sem acesso ao ficheiro não pode sequer tentar decifrar, independentemente de encontrar uma vulnerabilidade futura na cifra. |
+| `data/offline_msg.json`, `data/groups.json` | `600`     | Não contêm conteúdo de mensagens em claro, mas revelam o grafo social — quem fala com quem, que grupos existem, quem são os membros. Esta informação tem valor para um atacante mesmo sem acesso ao conteúdo cifrado. |
+| `certs/ca_cert.pem`, `certs/ca_*.pem`       | `644`     | Certificados públicos, por definição destinados a ser partilhados. Qualquer cliente que se ligue ao servidor recebe este certificado para verificar a CA. Não há razão para restringir a leitura. |
+| `data/`, `certs/`                           | `700`     | Sem `700` nas diretórias, um utilizador sem permissão para ler os ficheiros individuais poderia listar os nomes dos ficheiros presentes — revelando, por exemplo, que existem chaves privadas para determinados utilizadores. `700` elimina essa fuga de metadados. |
 
 No contexto deste projeto, executado numa máquina de desenvolvimento pessoal com um único utilizador, as permissões por omissão do sistema operativo são aceitáveis. A tabela acima documenta as boas práticas que seriam aplicadas num cenário de produção.
+
+---
+
+## 14. Conclusão
+
+O desenvolvimento deste ptojeto permitiu consolidar e aplicar em contexto prático os conteúdos abordados na disciplina de Segurança de Sistemas Informáticos. Conceitos como o estabelecimento de canais seguros por ECDH, a autenticação por certificados X.509, a cifra autenticada com AES-GCM, o hashing seguro de passwords com Argon2id e os mecanismos de forward secrecy deixaram de ser apenas matéria teórica para passar a ser decisões de design concretas com implicações reais no comportamento do sistema.
+
+O trabalho obrigou também a pensar em segurança de forma transversal, não apenas na criptografia em si, mas em aspectos como a proteção de ficheiros, a prevenção de race conditions no acesso a sockets, a resistência a ataques de timing na comparação de hashes, ou a atomicidade das escritas em disco. Cada uma destas preocupações surgiu naturalmente durante a implementação, o que tornou evidente que segurança não é uma funcionalidade isolada mas uma propriedade que atravessa todas as camadas do sistema.
+
+Em suma, o projeto constituiu uma oportunidade de traduzir fundamentos criptográficos em código funcional, desenvolvendo simultaneamente a capacidade de justificar e documentar as escolhas de design à luz dos modelos de ameaça relevantes.
