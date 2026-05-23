@@ -11,8 +11,10 @@ import datetime
 
 
 
-file_path_pkserver = '../certs/ca_pkey.pem'
-file_path_caserver = '../certs/ca_cert.pem'
+_BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_CERTS_DIR = os.path.join(_BASE_DIR, "certs")
+file_path_pkserver = os.path.join(_CERTS_DIR, "ca_pkey.pem")
+file_path_caserver = os.path.join(_CERTS_DIR, "ca_cert.pem")
 
 def verify_server_info(passfrase:str):
   # Check if the file exists
@@ -58,7 +60,7 @@ def create_ca(passphrase:str) :
         datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365*0.5)
     ).add_extension(
         x509.BasicConstraints(ca=True, path_length=None),
-        critical=False,
+        critical=True,
     ).sign(server_pk, hashes.SHA256())
 
   #guardar o certeficado no disco
@@ -113,7 +115,7 @@ def create_client_certificate(username, public_key, server_pk, ca_cert):
       datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=365*0.5)
     ).add_extension(
         x509.BasicConstraints(ca=False, path_length=None),
-        critical=False,
+        critical=True,
     ).sign(server_pk, hashes.SHA256())
   
   return client_ca

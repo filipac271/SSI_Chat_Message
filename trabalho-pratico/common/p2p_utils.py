@@ -1,5 +1,8 @@
 import socket
 import threading
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
+import base64
+from cryptography.hazmat.primitives import serialization
 from common import crypto_utils
 
 
@@ -7,13 +10,15 @@ p2p_requests: dict[str, dict] = {}
 p2p_lock = threading.Lock()
 
 
-def validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online):
+def validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online, client_ip=None):
     if not target_user:
         return False, {"type": "p2p_error", "mensagem": "target_user em falta"}
     if username == target_user:
         return False, {"type": "p2p_error", "mensagem": "Não pode pedir P2P para si próprio"}
     if not listen_ip or not ec_public_key or not isinstance(listen_port, int) or listen_port <= 0:
         return False, {"type": "p2p_error", "mensagem": "Dados P2P inválidos (ip/porta/chave)"}
+    if client_ip and listen_ip != client_ip:
+        return False, {"type": "p2p_error", "mensagem": "listen_ip não coincide com o IP de origem"}
     if not is_online(target_user):
         return False, {"type": "p2p_error", "mensagem": "Utilizador offline"}
     return True, None
@@ -45,12 +50,12 @@ def remove_user_p2p_requests(username: str) -> None:
                 p2p_requests.pop(requester, None)
 
 
-def handle_p2p_request(username: str, dados_client: dict, send_to_user, is_online) -> None:
+def handle_p2p_request(username: str, dados_client: dict, send_to_user, is_online, client_ip: str = None) -> None:
     target_user = dados_client.get("target_user")
     listen_ip = dados_client.get("listen_ip")
     listen_port = dados_client.get("listen_port")
     ec_public_key = dados_client.get("ec_public_key")
-    ok, error = validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online)
+    ok, error = validate_p2p_request(username, target_user, listen_ip, listen_port, ec_public_key, is_online, client_ip)
     if not ok:
         send_to_user(username, error)
         return
@@ -90,6 +95,8 @@ def close_p2p_session(p2p_state, state_lock, reason: str, notify_peer: bool) -> 
         p2p_state["socket"] = None
         p2p_state["ec_private_key"] = None
         p2p_state["ec_public_key"] = None
+        p2p_state["p2p_msg_count"] = 0
+        p2p_state["pending_p2p_ec_private_key"] = None
     if sock_to_close is not None:
         try:
             if notify_peer and was_active and shared_key is not None:
@@ -146,12 +153,35 @@ def send_p2p_message(texto: str, p2p_state, state_lock) -> bool:
         shared_key = p2p_state.get("shared_key")
         self_user = p2p_state.get("self_user")
         is_active = p2p_state.get("active")
+        rotation_pending = p2p_state.get("pending_p2p_ec_private_key") is not None
     if not is_active or p2p_sock is None or shared_key is None:
+        return False
+    if rotation_pending:
+        print("Rotação de chave P2P em curso. Re-envia a mensagem em breve.")
         return False
     payload = {"type": "p2p_msg", "from_user": self_user, "mensagem": texto}
     p2p_sock.sendall(crypto_utils.encrypt_json_message(shared_key, payload))
+    with state_lock:
+        p2p_state["p2p_msg_count"] += 1
+        should_rotate = p2p_state["p2p_msg_count"] >= p2p_state["p2p_key_interval"]
+    if should_rotate:
+        # print(f"[DEBUG][P2P] Intervalo de rotação atingido. A iniciar troca de chave efémera P2P com {self_user}...")
+        exchange_ephemeral_p2p_key(p2p_state, state_lock)
     return True
 
+
+def exchange_ephemeral_p2p_key(p2p_state, state_lock):
+    new_p2p_private, new_p2p_public = crypto_utils.create_ec_keys()
+    new_public_b64 = base64.b64encode(
+        new_p2p_public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    ).decode()
+    with state_lock:
+        p2p_sock = p2p_state.get("socket")
+        shared_key = p2p_state.get("shared_key")
+        p2p_state["pending_p2p_ec_private_key"] = new_p2p_private
+        p2p_state["p2p_msg_count"] = 0
+    payload = {"type": "p2p_key_rotation", "ec_public_key": new_public_b64}
+    p2p_sock.sendall(crypto_utils.encrypt_json_message(shared_key, payload))
 
 def handle_p2p_server_message(dados_server: dict, p2p_state, state_lock, print_lock, safe_print) -> bool:
     msg_type = dados_server.get("type")
@@ -197,3 +227,34 @@ def handle_p2p_server_message(dados_server: dict, p2p_state, state_lock, print_l
         safe_print(print_lock, f"\nDados P2P recebidos com {peer_user}: role={dados_server.get('role')} endpoint={dados_server.get('peer_ip')}:{dados_server.get('peer_port')}", show_prompt=True)
         return True
     return False
+
+def handle_p2p_key_rotation(dados, p2p_state, state_lock):
+    # print("[DEBUG][P2P] Rotação de chave recebida. A derivar nova chave partilhada e enviar ACK...")
+    peer_public_b64 = dados.get("ec_public_key")
+    new_private, new_public = crypto_utils.create_ec_keys()
+    new_shared_key = crypto_utils.derive_shared_key_from_encoded_public_key(new_private, peer_public_b64)
+    new_public_b64 = base64.b64encode(
+        new_public.public_bytes(serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo)
+    ).decode()
+    with state_lock:
+        p2p_sock = p2p_state.get("socket")
+        old_shared_key = p2p_state.get("shared_key")
+    # envia o ack com a chave ANTIGA antes de atualizar — garante que qualquer
+    # mensagem enviada pelo peer B antes da atualização ainda usa a chave velha
+    ack = {"type": "p2p_key_rotation_ack", "ec_public_key": new_public_b64}
+    p2p_sock.sendall(crypto_utils.encrypt_json_message(old_shared_key, ack))
+    with state_lock:
+        p2p_state["shared_key"] = new_shared_key
+        p2p_state["p2p_msg_count"] = 0
+
+
+def handle_p2p_key_rotation_ack(dados, p2p_state, state_lock):
+    peer_public_b64 = dados.get("ec_public_key")
+    with state_lock:
+        pending_private = p2p_state.get("pending_p2p_ec_private_key")
+    if pending_private is None:
+        return
+    new_shared_key = crypto_utils.derive_shared_key_from_encoded_public_key(pending_private, peer_public_b64)
+    with state_lock:
+        p2p_state["shared_key"] = new_shared_key
+        p2p_state["pending_p2p_ec_private_key"] = None

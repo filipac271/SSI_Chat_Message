@@ -1,7 +1,8 @@
 import base64
+import hashlib
 import json
 import os
-from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, rsa, padding
 from cryptography.hazmat.primitives.serialization import load_pem_public_key
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
@@ -17,10 +18,19 @@ def create_ec_keys():
 def derive_shared_key(private_key, peer_public_key):
     shared_key = private_key.exchange(ec.ECDH(), peer_public_key)
 
+    # Salt canónico: hash das duas chaves públicas ordenadas → mesmo valor em ambos os lados
+    my_pub = private_key.public_key().public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    peer_pub = peer_public_key.public_bytes(
+        serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+    )
+    salt = hashlib.sha256(b"".join(sorted([my_pub, peer_pub]))).digest()
+
     derived_key = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
-        salt=None,
+        salt=salt,
         info=b'ecdh-session-key',
     ).derive(shared_key)
 
@@ -42,22 +52,18 @@ def create_rsa_keys():
     return private_key, public_key
 
 
-def encrypt_message(key, message: bytes):
+def encrypt_message(key, message: bytes, aad: bytes = b"session-msg"):
     aesgcm = AESGCM(key)
     nonce = os.urandom(12)
-
-    ciphertext = aesgcm.encrypt(nonce, message, None)
-
+    ciphertext = aesgcm.encrypt(nonce, message, aad)
     return nonce + ciphertext
 
 
-def decrypt_message(key, ciphertext: bytes):
+def decrypt_message(key, ciphertext: bytes, aad: bytes = b"session-msg"):
     aesgcm = AESGCM(key)
-
     nonce = ciphertext[:12]
     real_ciphertext = ciphertext[12:]
-
-    return aesgcm.decrypt(nonce, real_ciphertext, None)
+    return aesgcm.decrypt(nonce, real_ciphertext, aad)
 
 
 def encrypt_json_message(key, dados: dict) -> bytes:
@@ -91,5 +97,29 @@ def decrypt_key(private_key, encrypted_key: bytes):
     )
 
 
+def _recv_exactly(conn, n: int) -> bytes:
+    """Lê exactamente n bytes do socket, bloqueando até os ter todos."""
+    data = b''
+    while len(data) < n:
+        chunk = conn.recv(n - len(data))
+        if not chunk:
+            raise ConnectionError("Conexão fechada")
+        data += chunk
+    return data
+
+
+_MAX_MSG_BYTES = 10 * 1024 * 1024  # 10 MB — rejeita mensagens absurdamente grandes
+
+
+def recv_framed_message(conn) -> bytes:
+    """Lê uma mensagem com prefixo de comprimento (4 bytes big-endian)."""
+    length_bytes = _recv_exactly(conn, 4)
+    length = int.from_bytes(length_bytes, 'big')
+    if length > _MAX_MSG_BYTES:
+        raise ValueError(f"Mensagem demasiado grande: {length} bytes (máx. {_MAX_MSG_BYTES})")
+    return _recv_exactly(conn, length)
+
+
 def send_message_with_session_key(conn_target, derived_session_key_target, dados_client):
-    conn_target.sendall(encrypt_json_message(derived_session_key_target, dados_client))
+    data = encrypt_json_message(derived_session_key_target, dados_client)
+    conn_target.sendall(len(data).to_bytes(4, 'big') + data)
