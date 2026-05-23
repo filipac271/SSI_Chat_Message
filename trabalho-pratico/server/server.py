@@ -89,6 +89,19 @@ def do_auth_and_register(conn: socket.socket, derived_session_key, server_pk, se
     # -1 -> erro (login/register falhou ou request inválido)
     #  0 -> login com sucesso
     #  1 -> register com sucesso
+    # Rejeitar sessão duplicada antes de qualquer troca de credenciais
+    if login_dados.get("type") == "login":
+        username_check = login_dados.get("username", "")
+        with clients_lock:
+            already_online = username_check in clients
+        if already_online:
+            crypto_utils.send_message_with_session_key(conn, derived_session_key, {
+                "status": "erro",
+                "mensagem": "Já existe uma sessão ativa com este utilizador."
+            })
+            print(f"[AUTH] Sessão duplicada rejeitada para '{username_check}'.")
+            return None
+
     auth_result = handle_register_or_login(login_dados, conn, derived_session_key, server_pk, server_ca)
     if auth_result == -1:
         return None
@@ -213,6 +226,12 @@ def message_loop(conn: socket.socket, addr: str, username: str, derived_session_
                 print(f"Mensagem ({msg_type}) para {target_user} guardada (offline).")
             else:
                 print(f"{target_user} não está disponível.")
+            continue
+
+        # Apenas tipos legítimos de mensagens peer-to-peer são reencaminhados
+        _PEER_MESSAGE_TYPES = {"chat_msg", "convite", "group_invite", "group_key_delivery", "group_accept"}
+        if msg_type not in _PEER_MESSAGE_TYPES:
+            print(f"[WARN] {username} tentou reencaminhar tipo não permitido: '{msg_type}' — ignorado.")
             continue
 
         # Reencaminhar mensagem ao destinatário (chat_msg, convite, etc.)

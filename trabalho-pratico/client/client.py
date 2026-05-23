@@ -1,3 +1,4 @@
+import signal
 import socket
 import threading
 import sys
@@ -167,7 +168,7 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, curre
                 if handled:
                     continue
             if server_type == "resposta_cert":
-                client_utils.handle_resposta_cert_message(dados_server, sock, derived_session_key[0], current_target, pending_target, peer_keys, group_keys, pending_group_distribution, private_key_rsa, public_key_rsa, state_lock, print_lock, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names, client_cert_pem=client_cert_pem)
+                client_utils.handle_resposta_cert_message(dados_server, sock, derived_session_key[0], current_target, pending_target, peer_keys, group_keys, pending_group_distribution, private_key_rsa, public_key_rsa, state_lock, print_lock, current_group=current_group, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names, client_cert_pem=client_cert_pem)
                 continue
             if server_type == "convite":
                 client_utils.handle_convite_message(dados_server, sock, derived_session_key[0], peer_keys, state_lock, print_lock)
@@ -207,8 +208,6 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, curre
             if server_type == "group_members_response":
                 client_utils.handle_group_members_response(dados_server, sock, derived_session_key[0], group_keys, group_names, pending_group_distribution, state_lock, print_lock, username=username, public_key_rsa=public_key_rsa)
                 continue
-            # -------------------------
-
             if server_type == "chat_msg":
                 client_utils.handle_chat_msg_message(dados_server, private_key_rsa, current_target, inbox, state_lock, print_lock, username=username, history_key=history_key)
                 msg_count[0] += 1
@@ -217,14 +216,16 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, curre
             elif server_type == "new_ephemeral_keys":
                 client_utils.handle_new_ephemeral_keys(dados_server, derived_session_key, msg_count, pending_ephemeral_ec_private_key, state_lock, print_lock)
 
-        except OSError as osExc:
-            client_utils.safe_print(print_lock, f"\nErro ao processar mensagem: {osExc}")
+        except OSError:
+            client_utils.safe_print(print_lock, "\nSessão fechada.")
             break
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             client_utils.safe_print(print_lock, f"\nMensagem inválida do servidor: {exc}", show_prompt=True)
         except Exception as exc:
             client_utils.safe_print(print_lock, f"\nErro inesperado ao processar mensagem: {exc}", show_prompt=True)
     running[0] = False
+    client_utils.safe_print(print_lock, "\nLigação encerrada. A sair...")
+    os.kill(os.getpid(), signal.SIGINT)
 
 
 def send_loop(sock: socket.socket, derived_session_key, current_target, current_group, pending_target, peer_keys, group_keys, group_names, group_admin_ids, group_join_times, pending_invites, inbox, p2p_state, running, state_lock, print_lock, ready, offline_senders, ephemeral_key_interval, msg_count, pending_ephemeral_ec_private_key, username, history_key, history_offset) -> None:
@@ -240,7 +241,7 @@ def send_loop(sock: socket.socket, derived_session_key, current_target, current_
             elif msg.startswith("/p2p "):
                 client_utils.handle_p2p(msg, sock, derived_session_key[0], p2p_state, state_lock)
             elif msg.startswith("/falar "):
-                client_utils.handle_falar(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, p2p_state, state_lock, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names)
+                client_utils.handle_falar(msg, sock, derived_session_key[0], current_target, pending_target, peer_keys, p2p_state, state_lock, current_group=current_group, username=username, history_key=history_key, history_offset=history_offset, group_names=group_names)
             elif msg.startswith("/create_group "):
                 client_utils.handle_create_group(msg, sock, derived_session_key[0])
             elif msg.startswith("/aceitar"):

@@ -57,6 +57,7 @@ def _atomic_write_users(data: dict) -> None:
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _DATA_DIR = os.path.join(_BASE_DIR, "data")
+os.makedirs(_DATA_DIR, exist_ok=True)
 _USERS_FILE = os.path.join(_DATA_DIR, "users.json")
 _OFFLINE_FILE = os.path.join(_DATA_DIR, "offline_msg.json")
 _GROUPS_FILE = os.path.join(_DATA_DIR, "groups.json")

@@ -55,8 +55,15 @@ _GROUP_MEMBER_COLORS = [
     "\033[38;5;215m",  # salmão
 ]
 
+_member_color_cache: dict[str, str] = {}
+_member_color_counter = 0
+
 def _member_color(username: str) -> str:
-    return _GROUP_MEMBER_COLORS[hash(username) % len(_GROUP_MEMBER_COLORS)]
+    global _member_color_counter
+    if username not in _member_color_cache:
+        _member_color_cache[username] = _GROUP_MEMBER_COLORS[_member_color_counter % len(_GROUP_MEMBER_COLORS)]
+        _member_color_counter += 1
+    return _member_color_cache[username]
 
 # Imprime uma mensagem de forma segura entre threads, usando o print_lock para evitar
 # que o output de duas threads se misture no terminal.
@@ -90,7 +97,7 @@ def append_inbox_message_and_print(from_user, mensagem, current_target, inbox, s
 # Trata a resposta do servidor ao pedido de certificado de outro cliente.
 # Verifica o certificado recebido e, se válido, guarda a chave pública do peer.
 # Se o pedido tinha como objetivo iniciar conversa (pending_target), envia o convite ao peer.
-def handle_resposta_cert_message(dados_server: dict, sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, group_keys, pending_group_distribution, private_key_rsa, public_key_rsa, state_lock, print_lock, username=None, history_key=None, history_offset=None, group_names=None, client_cert_pem=None) -> None:
+def handle_resposta_cert_message(dados_server: dict, sock: socket.socket, derived_session_key, current_target, pending_target, peer_keys, group_keys, pending_group_distribution, private_key_rsa, public_key_rsa, state_lock, print_lock, current_group=None, username=None, history_key=None, history_offset=None, group_names=None, client_cert_pem=None) -> None:
     if dados_server.get("status") != "sucesso":
         with state_lock:
             pending_target[0] = None
@@ -111,6 +118,8 @@ def handle_resposta_cert_message(dados_server: dict, sock: socket.socket, derive
         if should_activate:
             current_target[0] = target_user
             pending_target[0] = None
+            if current_group is not None:
+                current_group[0] = None  # sair do grupo ativo ao ativar conversa 1:1
 
     # Distribuição de chave de grupo: o admin recebeu o cert de um membro que aceitou
     # → cifra a Kg com a chave pública do membro e envia via servidor
@@ -225,7 +234,7 @@ def handle_p2p(msg, sock, derived_session_key, p2p_state, state_lock):
 
 
 # Trata o comando /falar <user>: define o utilizador alvo da conversa ativa.
-def handle_falar(msg, sock, derived_session_key, current_target, pending_target, peer_keys, p2p_state, state_lock, username=None, history_key=None, history_offset=None, group_names=None):
+def handle_falar(msg, sock, derived_session_key, current_target, pending_target, peer_keys, p2p_state, state_lock, current_group=None, username=None, history_key=None, history_offset=None, group_names=None):
     #Vai buscar o que vem a seguir ao espaço depois de /falar que
     #deve ser o nome da pessoa
     target_user = msg[7:].strip()
@@ -237,10 +246,16 @@ def handle_falar(msg, sock, derived_session_key, current_target, pending_target,
         if p2p_active and p2p_peer != target_user:
             print(f"Sessão P2P ativa com {p2p_peer}. Usa /voltar para mudar de canal.")
             return
+        if p2p_active and p2p_peer == target_user:
+            # Sair do modo P2P e voltar ao canal servidor para este utilizador
+            p2p_utils.close_p2p_session(p2p_state, state_lock, reason="user_left", notify_peer=True)
+            print(f"Sessão P2P encerrada. A voltar ao canal servidor com {target_user}.")
         with state_lock:
             if has_key:
                 current_target[0] = target_user
                 pending_target[0] = None
+                if current_group is not None:
+                    current_group[0] = None  # sair do grupo ativo ao mudar para conversa 1:1
             else:
                 pending_target[0] = target_user
         #O bob quer falar com a alice e primeiro precisa que o server
@@ -326,7 +341,7 @@ def handle_msg(msg, sock, derived_session_key, current_target, pending_target, p
             append_to_history(username, history_key, target_user, username, texto)
         msg_count[0] += 1
         if msg_count[0] >= ephemeral_key_interval:
-            new_ephemeral_publi_key, new_ephemeral_private_key = crypto_client.re_send_ec_keys(sock, derived_session_key, state_lock)
+            _, new_ephemeral_private_key = crypto_client.re_send_ec_keys(sock, derived_session_key, state_lock)
             pending_ephemeral_ec_private_key[0] = new_ephemeral_private_key
             msg_count[0] = 0
     except OSError as exc:

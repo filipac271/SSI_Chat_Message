@@ -13,6 +13,7 @@ import datetime
 
 _BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _CERTS_DIR = os.path.join(_BASE_DIR, "certs")
+os.makedirs(_CERTS_DIR, exist_ok=True)
 file_path_pkserver = os.path.join(_CERTS_DIR, "ca_pkey.pem")
 file_path_caserver = os.path.join(_CERTS_DIR, "ca_cert.pem")
 
