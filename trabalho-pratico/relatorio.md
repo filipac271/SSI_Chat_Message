@@ -2,7 +2,7 @@
 
 ## 1. Introdução
 
-Este trabalho tem como objetivo o desenvolvimento de um sistema de comunicação seguro entre clientes, com suporte a mensagens privadas, canais peer-to-peer e grupos. A segurança é o eixo central do projeto: toda a comunicação é cifrada de ponta a ponta, a identidade de cada participante é verificada criptograficamente, e foram implementados mecanismos de forward secrecy que garantem que o comprometimento de uma chave não expõe totalmente sessões passadas. O servidor funciona como intermediário que encaminha as comunicaçõoes, mas nunca tem acesso ao conteúdo das mensagens trocadas entre clientes.
+Este trabalho tem como objetivo o desenvolvimento de um sistema de comunicação seguro entre clientes, com suporte a mensagens privadas, canais peer-to-peer e grupos. A segurança é o eixo central do projeto: toda a comunicação é cifrada de ponta a ponta, a identidade de cada participante é verificada criptograficamente, e foram implementados mecanismos de forward secrecy que garantem que o comprometimento de uma chave não expõe totalmente sessões passadas. O servidor funciona como intermediário que encaminha as comunicações, mas nunca tem acesso ao conteúdo das mensagens trocadas entre clientes.
 
 ---
 
@@ -351,9 +351,35 @@ No contexto deste projeto, executado numa máquina de desenvolvimento pessoal co
 
 ---
 
-## 14. Conclusão
+## 14. Limitações da Solução
 
-O desenvolvimento deste ptojeto permitiu consolidar e aplicar em contexto prático os conteúdos abordados na disciplina de Segurança de Sistemas Informáticos. Conceitos como o estabelecimento de canais seguros por ECDH, a autenticação por certificados X.509, a cifra autenticada com AES-GCM, o hashing seguro de passwords com Argon2id e os mecanismos de forward secrecy deixaram de ser apenas matéria teórica para passar a ser decisões de design concretas com implicações reais no comportamento do sistema.
+Esta secção identifica as limitações inerentes às escolhas de design efetuadas, distinguindo-as de funcionalidades não implementadas por falta de tempo.
+
+### 14.1 Exposição de metadados ao servidor
+
+A solução garante confidencialidade e integridade do **conteúdo** das mensagens, mas o servidor continua a ter acesso aos **metadados de comunicação**: quem fala com quem, a que horas, e a frequência das mensagens. Isto é uma consequência inevitável do modelo cliente-servidor com encaminhamento centralizado, sem conhecer o destinatário, o servidor não pode entregar a mensagem. Um adversário que comprometa o servidor, ou o próprio servidor caso se comporte de forma maliciosa além do modelo "honesto mas curioso", pode inferir o grafo social dos utilizadores mesmo sem aceder ao conteúdo.
+
+### 14.2 Ausência de revogação de certificados
+
+Não existe mecanismo de revogação de certificados (CRL ou OCSP). Se a chave privada RSA de um cliente for comprometida, o certificado correspondente permanece válido até à sua data de expiração (6 meses). Durante esse período, um atacante com a chave privada comprometida poderia autenticar-se como o utilizador legítimo. A solução para este problema passaria por implementar uma lista de revogação mantida pelo servidor, o que introduziria complexidade adicional na verificação de certificados.
+
+### 14.3 KDF sem custo computacional para a chave de `users.json`
+
+A chave AES-256 que cifra `data/users.json` em repouso é derivada da passphrase do servidor usando HKDF-SHA256, que é uma função rápida sem fator de custo computacional. Embora o conteúdo do ficheiro (hashes Argon2id) ofereça proteção robusta contra ataques de dicionário sobre as passwords dos utilizadores, a própria passphrase do servidor estaria sujeita a ataques de dicionário mais rápidos caso o ficheiro fosse exfiltrado. Uma solução mais robusta usaria Argon2id ou PBKDF2 também para derivar esta chave.
+
+### 14.4 Ausência de proteção de metadados de grupo
+
+O ficheiro `data/groups.json` não é cifrado em repouso (ao contrário de `users.json`). Contém a estrutura dos grupos, os seus membros e o estado de rekey. Um atacante com acesso ao sistema de ficheiros do servidor pode ler o grafo social dos grupos sem necessidade de comprometer qualquer chave criptográfica. A cifra deste ficheiro seria direta (usando o mesmo mecanismo de `users.json`), mas optou-se por não o fazer para simplificar a implementação no âmbito deste projeto.
+
+### 14.5 Forward secrecy limitada no histórico local
+
+O histórico de conversas é cifrado com uma **chave de histórico fixa** por utilizador, guardada cifrada com a chave pública RSA do utilizador. Esta chave não roda. Isto significa que se a chave privada RSA de um utilizador for comprometida no futuro, um atacante que também tenha acesso ao ficheiro de histórico em disco consegue decifrar todas as conversas passadas. A solução ideal usaria derivação de chave por período ou por conversa, mas isso aumentaria significativamente a complexidade de gestão do histórico.
+
+---
+
+## 15. Conclusão
+
+O desenvolvimento deste projeto permitiu consolidar e aplicar em contexto prático os conteúdos abordados na disciplina de Segurança de Sistemas Informáticos. Conceitos como o estabelecimento de canais seguros por ECDH, a autenticação por certificados X.509, a cifra autenticada com AES-GCM, o hashing seguro de passwords com Argon2id e os mecanismos de forward secrecy deixaram de ser apenas matéria teórica para passar a ser decisões de design concretas com implicações reais no comportamento do sistema.
 
 O trabalho obrigou também a pensar em segurança de forma transversal, não apenas na criptografia em si, mas em aspectos como a proteção de ficheiros, a prevenção de race conditions no acesso a sockets, a resistência a ataques de timing na comparação de hashes, ou a atomicidade das escritas em disco. Cada uma destas preocupações surgiu naturalmente durante a implementação, o que tornou evidente que segurança não é uma funcionalidade isolada mas uma propriedade que atravessa todas as camadas do sistema.
 
