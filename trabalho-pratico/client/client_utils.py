@@ -43,16 +43,16 @@ PINK = "\033[38;5;218m"
 RESET = "\033[0m"
 
 _GROUP_MEMBER_COLORS = [
-    "\033[38;5;39m",   # azul
-    "\033[38;5;208m",  # laranja
-    "\033[38;5;82m",   # verde
-    "\033[38;5;213m",  # rosa
-    "\033[38;5;227m",  # amarelo
-    "\033[38;5;51m",   # ciano
-    "\033[38;5;203m",  # vermelho
-    "\033[38;5;141m",  # lilás
-    "\033[38;5;43m",   # verde-azulado
-    "\033[38;5;215m",  # salmão
+    "\033[38;5;39m",   
+    "\033[38;5;208m",  
+    "\033[38;5;82m",   
+    "\033[38;5;213m",  
+    "\033[38;5;227m",  
+    "\033[38;5;51m",   
+    "\033[38;5;203m",  
+    "\033[38;5;141m",  
+    "\033[38;5;43m",   
+    "\033[38;5;215m",  
 ]
 
 _member_color_cache: dict[str, str] = {}
@@ -122,7 +122,7 @@ def handle_resposta_cert_message(dados_server: dict, sock: socket.socket, derive
                 current_group[0] = None  # sair do grupo ativo ao ativar conversa 1:1
 
     # Distribuição de chave de grupo: o admin recebeu o cert de um membro que aceitou
-    # → cifra a Kg com a chave pública do membro e envia via servidor
+    # cifra a Kg com a chave pública do membro e envia via servidor
     if group_id_for_key:
         with state_lock:
             kg = group_keys.get(group_id_for_key)
@@ -292,7 +292,7 @@ def handle_msg(msg, sock, derived_session_key, current_target, pending_target, p
         p2p_peer = p2p_state.get("peer")
         target_pk = peer_keys.get(target_user) if target_user else None
 
-    # Modo grupo: cifra com a chave de grupo simétrica (Kg) e envia type=group_msg
+    # Modo grupo cifra com a chave de grupo simétrica (Kg) e envia type=group_msg
     # O servidor distribui a mensagem a todos os membros; cada um decifra com a sua cópia de Kg
     if group_id:
         with state_lock:
@@ -350,7 +350,7 @@ def handle_msg(msg, sock, derived_session_key, current_target, pending_target, p
         print(f"Mensagem inválida: {exc}")
 
 
-# Trata o comando /voltar: termina a sessão P2P ativa (se existir) e limpa a conversa ativa.
+# Trata o comando /voltar: termina a sessão P2P ativa se existir e limpa a conversa ativa.
 # Também sai do modo de grupo se estiver ativo.
 def handle_voltar(p2p_state, current_target, current_group, pending_target, state_lock, history_offset=None):
     with state_lock:
@@ -414,7 +414,6 @@ def handle_sair(p2p_state, running, state_lock):
     print("A sair...")
 
 
-# --- PERSISTÊNCIA DE GRUPOS NO DISCO ---
 
 def _group_state_path(username):
     return os.path.join(_CERTS_DIR, f"groups_{username}.json")
@@ -439,7 +438,7 @@ def save_group_to_disk(username, group_id, group_name, kg, public_key_rsa, is_ad
         }
         _atomic_write_json(path, state, indent=2)
     except Exception:
-        pass  # não fatal — a sessão atual continua a funcionar em memória
+        pass  
 
 
 def remove_group_from_disk(username, group_id):
@@ -485,15 +484,15 @@ def load_group_state_from_disk(username, private_key_rsa, group_keys, group_name
         pass
 
 
-# --- HISTÓRICO DE CONVERSAS ---
+# HISTÓRICO DE CONVERSAS 
 
 def _history_path(username):
     return os.path.join(_CERTS_DIR, f"history_{username}.json")
 
 
 def load_or_create_history_key(username, private_key_rsa, public_key_rsa):
-    """Carrega ou cria a chave AES usada para cifrar o histórico.
-    A chave é guardada cifrada com RSA-OAEP no próprio ficheiro de histórico."""
+    # Carrega ou cria a chave AES usada para cifrar o histórico.
+    # A chave é guardada cifrada com RSA-OAEP no próprio ficheiro de histórico.
     path = _history_path(username)
     if os.path.exists(path):
         try:
@@ -511,7 +510,7 @@ def load_or_create_history_key(username, private_key_rsa, public_key_rsa):
 
 
 def append_to_history(username, history_key, peer, from_label, text):
-    """Cifra e guarda uma mensagem no histórico do utilizador."""
+    # Cifra e guarda uma mensagem no histórico do utilizador.
     path = _history_path(username)
     try:
         if os.path.exists(path):
@@ -533,9 +532,9 @@ def append_to_history(username, history_key, peer, from_label, text):
 
 
 def show_history_preview(username, history_key, peer, group_names, state_lock, offset=0, count=5, join_time=None):
-    """Mostra `count` mensagens do histórico com `peer` a partir de `offset` do fim.
-    Se join_time for fornecido, filtra mensagens anteriores à entrada no grupo.
-    Devolve o número de mensagens efetivamente mostradas."""
+    # Mostra count mensagens do histórico com `peer` a partir de offset do fim.
+    # Se join_time for fornecido, filtra mensagens anteriores à entrada no grupo.
+    # Devolve o número de mensagens efetivamente mostradas.
     path = _history_path(username)
     if not os.path.exists(path):
         return 0
@@ -582,7 +581,7 @@ def show_history_preview(username, history_key, peer, group_names, state_lock, o
 
 
 def handle_ver_mais(current_target, current_group, group_names, username, history_key, history_offset, state_lock, group_join_times=None):
-    """Mostra as próximas 5 mensagens mais antigas do histórico da conversa ativa."""
+    # Mostra as próximas 5 mensagens mais antigas do histórico da conversa ativa.
     with state_lock:
         group_id = current_group[0]
         target_user = current_target[0]
@@ -597,7 +596,7 @@ def handle_ver_mais(current_target, current_group, group_names, username, histor
 
 
 def handle_historico(msg, username, history_key, group_names, state_lock):
-    """Mostra o histórico de conversas. Sem args: lista. Com arg: mostra mensagens."""
+    # Mostra o histórico de conversas. Sem args: lista. Com arg: mostra mensagens.
     parts = msg.split(None, 1)
     path = _history_path(username)
     if not os.path.exists(path):
@@ -640,10 +639,10 @@ def handle_historico(msg, username, history_key, group_names, state_lock):
     print(f"--- Fim do histórico ---")
 
 
-# --- COMANDOS DE GRUPO ---
+# COMANDOS DE GRUPO 
 
 def handle_create_group(msg, sock, derived_session_key):
-    """Pede ao servidor para criar um grupo. O servidor gera o group_id e envia os convites."""
+    # Pede ao servidor para criar um grupo. O servidor gera o group_id e envia os convites.
     parts = msg.split()
     if len(parts) < 3:
         print("Use: /create_group <nome_grupo> <user1> <user2> ...")
@@ -660,7 +659,7 @@ def handle_create_group(msg, sock, derived_session_key):
 
 
 def handle_group_created(dados_server, group_keys, group_names, group_admin_ids, group_join_times, state_lock, print_lock, username, public_key_rsa):
-    """Recebe o group_id gerado pelo servidor, gera a Kg e guarda o grupo localmente."""
+    # Recebe o group_id gerado pelo servidor, gera a Kg e guarda o grupo localmente.
     group_id = dados_server.get("group_id")
     group_name = dados_server.get("group_name")
     kg = os.urandom(32)
@@ -675,7 +674,7 @@ def handle_group_created(dados_server, group_keys, group_names, group_admin_ids,
 
 
 def handle_aceitar_grupo(msg, sock, derived_session_key, pending_invites, state_lock):
-    """Aceita um convite de grupo pelo nome. Sem args, lista convites pendentes."""
+    # Aceita um convite de grupo pelo nome. Sem args, lista convites pendentes.
     parts = msg.split(None, 1)
 
     if len(parts) < 2:
@@ -702,10 +701,10 @@ def handle_aceitar_grupo(msg, sock, derived_session_key, pending_invites, state_
     print(f"Aceitaste o convite para '{group_name_input}'. A aguardar chave do administrador...")
 
 
-# --- HANDLERS DE RECEÇÃO DE GRUPO ---
+# HANDLERS DE RECEÇÃO DE GRUPO 
 
 def handle_group_invite(dados_server, pending_invites, state_lock, print_lock):
-    """Regista e notifica um convite de grupo recebido."""
+    # Regista e notifica um convite de grupo recebido.
     from_user = dados_server.get("from_username")
     group_name = dados_server.get("group_name")
     group_id = dados_server.get("group_id")
@@ -717,7 +716,7 @@ def handle_group_invite(dados_server, pending_invites, state_lock, print_lock):
 
 
 def handle_group_accept_received(dados_server, sock, derived_session_key, group_keys, pending_group_distribution, state_lock, print_lock):
-    """O Admin recebe a aceitação de um membro e envia a chave do grupo."""
+    # O Admin recebe a aceitação de um membro e envia a chave do grupo.
     user_who_accepted = dados_server.get("from_username")
     group_id = dados_server.get("group_id")
     
@@ -734,7 +733,7 @@ def handle_group_accept_received(dados_server, sock, derived_session_key, group_
 
 
 def handle_group_key_delivery(dados_server, private_key_rsa, public_key_rsa, group_keys, group_names, pending_invites, group_join_times, state_lock, print_lock, username):
-    """Membro recebe a chave do grupo, verifica a assinatura do admin e guarda-a."""
+    # Membro recebe a chave do grupo, verifica a assinatura do admin e guarda-a.
     group_id = dados_server.get("group_id")
     target_user = dados_server.get("target_user", "")
     wrapped_kg_b64 = dados_server.get("key")
@@ -755,7 +754,7 @@ def handle_group_key_delivery(dados_server, private_key_rsa, public_key_rsa, gro
             safe_print(print_lock, f"\n[ERRO] Chave do grupo {group_id} rejeitada: certificado do admin inválido ou expirado!", show_prompt=True)
             return
 
-        # Extrair a chave pública do certificado verificado — não confiar na chave vinda na mensagem
+        # Extrair a chave pública do certificado verificado ->  não confiar na chave vinda na mensagem
         admin_pubkey = admin_cert.public_key()
 
         # Verificar a assinatura sobre (group_id + target_user + encrypted_kg)
@@ -810,12 +809,8 @@ def handle_new_ephemeral_keys(dados_server, derived_session_key, msg_count, pend
     safe_print(print_lock, "\nChaves efémeras rotacionadas com sucesso.", show_prompt=True)
 
 
-
-
-# --- NOVOS COMANDOS DE GRUPO ---
-
 def handle_grupo(msg, current_target, current_group, group_keys, group_names, group_admin_ids, state_lock, username=None, history_key=None, history_offset=None, group_join_times=None):
-    """Entra no modo de chat de grupo pelo nome. Sem args, lista os grupos disponíveis."""
+    # Entra no modo de chat de grupo pelo nome. Sem args, lista os grupos disponíveis.
     parts = msg.split(None, 1)
 
     if len(parts) < 2:
@@ -852,7 +847,7 @@ def handle_grupo(msg, current_target, current_group, group_keys, group_names, gr
 
 
 def handle_sair_grupo(msg, sock, derived_session_key, current_group, group_keys, group_names, group_admin_ids, state_lock, username):
-    """Sai voluntariamente de um grupo pelo nome. Sem args, sai do grupo ativo."""
+    # Sai voluntariamente de um grupo pelo nome. Sem args, sai do grupo ativo.
     parts = msg.split(None, 1)
 
     if len(parts) >= 2:
@@ -886,7 +881,7 @@ def handle_sair_grupo(msg, sock, derived_session_key, current_group, group_keys,
 
 
 def handle_add_membro(msg, sock, derived_session_key, group_names, group_admin_ids, state_lock):
-    """Admin adiciona um novo membro a um grupo existente."""
+    # Admin adiciona um novo membro a um grupo existente.
     parts = msg.split()
     if len(parts) < 3:
         print("Uso: /add_membro <nome_grupo> <user>")
@@ -909,7 +904,7 @@ def handle_add_membro(msg, sock, derived_session_key, group_names, group_admin_i
 
 
 def handle_expulsar(msg, sock, derived_session_key, group_names, group_admin_ids, state_lock):
-    """Admin remove um membro de um grupo existente."""
+    # Admin remove um membro de um grupo existente.
     parts = msg.split()
     if len(parts) < 3:
         print("Uso: /expulsar <nome_grupo> <user>")
@@ -931,11 +926,9 @@ def handle_expulsar(msg, sock, derived_session_key, group_names, group_admin_ids
     print(f"{target_user} removido do grupo '{group_name}'. Faz /rekey {group_name} para renovar a chave.")
 
 
-# --- NOVOS HANDLERS DE RECEÇÃO DE GRUPO ---
-
 
 def handle_group_kicked(dados_server, current_group, group_keys, group_names, group_admin_ids, state_lock, print_lock, username):
-    """Notifica o utilizador que foi expulso de um grupo e limpa o estado local."""
+    # Notifica o utilizador que foi expulso de um grupo e limpa o estado local.
     group_id = dados_server.get("group_id")
     group_name = dados_server.get("group_name", group_id)
     with state_lock:
@@ -962,7 +955,7 @@ def append_group_message_and_print(group_id, from_user, mensagem, current_group,
 
 
 def handle_group_msg_received(dados_server, group_keys, group_names, current_group, inbox, state_lock, print_lock, username=None, history_key=None):
-    """Recebe uma mensagem de grupo, decifra com Kg e apresenta ou guarda no inbox."""
+    # Recebe uma mensagem de grupo, decifra com Kg e apresenta ou guarda no inbox.
     group_id = dados_server.get("group_id")
     from_user = dados_server.get("from_username")
     with state_lock:
@@ -982,7 +975,7 @@ def handle_group_msg_received(dados_server, group_keys, group_names, current_gro
 
 
 def handle_group_member_left(dados_server, group_names, print_lock):
-    """Admin é notificado em tempo real que um membro saiu (admin estava online)."""
+    #Admin é notificado em tempo real que um membro saiu (admin estava online).
     member = dados_server.get("member")
     group_id = dados_server.get("group_id")
     group_name = group_names.get(group_id, group_id)
@@ -990,7 +983,7 @@ def handle_group_member_left(dados_server, group_names, print_lock):
 
 
 def handle_group_promoted_admin(dados_server, group_names, group_admin_ids, state_lock, print_lock):
-    """Notifica o utilizador que foi promovido a administrador do grupo."""
+    # Notifica o utilizador que foi promovido a administrador do grupo.
     group_id = dados_server.get("group_id")
     group_name = dados_server.get("group_name") or group_names.get(group_id, group_id)
     with state_lock:
@@ -1000,13 +993,12 @@ def handle_group_promoted_admin(dados_server, group_names, group_admin_ids, stat
 
 
 def handle_group_msg_blocked(dados_server, print_lock):
-    """Notifica o utilizador que a mensagem foi bloqueada por rekey pendente."""
+    # Notifica o utilizador que a mensagem foi bloqueada por rekey pendente.
     group_name = dados_server.get("group_name", dados_server.get("group_id", "?"))
     safe_print(print_lock, f"\n[GRUPO] Mensagem bloqueada no grupo '{group_name}': rekey pendente. Usa /rekey {group_name}.", show_prompt=True)
 
 
 def handle_rekey_required(dados_server, group_names, print_lock):
-    """Admin é notificado ao fazer login que grupos precisam de nova chave (alguém saiu offline)."""
     groups_needing_rekey = dados_server.get("groups", [])
     for item in groups_needing_rekey:
         if isinstance(item, dict):
@@ -1020,7 +1012,6 @@ def handle_rekey_required(dados_server, group_names, print_lock):
 
 
 def handle_rekey(msg, sock, derived_session_key, group_keys, group_names, state_lock):
-    """Admin pede a lista de membros ao servidor para distribuir nova Kg."""
     parts = msg.split(None, 1)
     if len(parts) < 2:
         print("Uso: /rekey <nome_grupo>")
@@ -1039,7 +1030,6 @@ def handle_rekey(msg, sock, derived_session_key, group_keys, group_names, state_
 
 
 def handle_group_members_response(dados_server, sock, derived_session_key, group_keys, group_names, pending_group_distribution, state_lock, print_lock, username=None, public_key_rsa=None):
-    """Recebe lista de membros do servidor e distribui nova Kg a cada um."""
     group_id = dados_server.get("group_id")
     members = dados_server.get("members", [])
     error = dados_server.get("error")

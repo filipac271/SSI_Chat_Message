@@ -21,8 +21,8 @@ parent_dir = os.path.dirname(current_dir)
 # 3. Adiciona a pasta 'projeto' ao radar do Python
 sys.path.append(parent_dir)
 # 4. Importa o módulo partilhado
-
 from common import crypto_utils
+
 #Como queremos mudar para o ser o server a mandar o salt ao client entao, a primeira coisa que o server vai fazer é
 #enviar o salt, depois o client cifra e manda a passwors cifrada e o server guarda tanto a password como o salt
 #cada vez que esse cliente quiser fazer login, então vai se buscar o salt e enviasse ao client

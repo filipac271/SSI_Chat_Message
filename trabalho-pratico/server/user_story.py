@@ -358,7 +358,7 @@ def register_group_control_to_offline_user(username, dados_client, from_user):
         if username not in offline_msg:
             offline_msg[username] = []
 
-        # Substituir qualquer group_control anterior para o mesmo grupo — o mais recente prevalece
+        # Substituir qualquer group_control anterior para o mesmo grupo - o mais recente prevalece
         group_id = dados_client.get("group_id")
         offline_msg[username] = [
             m for m in offline_msg[username]

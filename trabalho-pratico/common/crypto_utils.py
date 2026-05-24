@@ -18,7 +18,6 @@ def create_ec_keys():
 def derive_shared_key(private_key, peer_public_key):
     shared_key = private_key.exchange(ec.ECDH(), peer_public_key)
 
-    # Salt canónico: hash das duas chaves públicas ordenadas → mesmo valor em ambos os lados
     my_pub = private_key.public_key().public_bytes(
         serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
     )
@@ -108,7 +107,7 @@ def _recv_exactly(conn, n: int) -> bytes:
     return data
 
 
-_MAX_MSG_BYTES = 10 * 1024 * 1024  # 10 MB — rejeita mensagens absurdamente grandes
+_MAX_MSG_BYTES = 10 * 1024 * 1024  # 10 MB  rejeita mensagens absurdamente grandes
 
 
 def recv_framed_message(conn) -> bytes:

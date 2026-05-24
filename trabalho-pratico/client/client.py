@@ -174,7 +174,7 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, curre
                 client_utils.handle_convite_message(dados_server, sock, derived_session_key[0], peer_keys, state_lock, print_lock)
                 continue
             
-            # --- Handlers de Grupo ---
+            # Grupo 
             if server_type == "group_created":
                 client_utils.handle_group_created(dados_server, group_keys, group_names, group_admin_ids, group_join_times, state_lock, print_lock, username, public_key_rsa)
                 continue
@@ -342,15 +342,15 @@ def authenticate(sock, derived_session_key):
 def main() -> None:
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     current_target = [None]
-    current_group = [None]  # grupo ativo (mutuamente exclusivo com current_target)
+    current_group = [None]  # grupo ativo 
     pending_target = [None]
     p2p_state = {"mode": "normal", "peer": None, "listen_ip": HOST, "listen_port": 0, "ec_private_key": None, "ec_public_key": None, "peer_ip": None, "peer_port": None, "peer_ec_public_key": None, "role": None, "shared_key": None, "active": False, "socket": None, "listener_socket": None, "self_user": None, "p2p_msg_count": 0, "p2p_key_interval": 5, "pending_p2p_ec_private_key": None}
     peer_keys = {}
-    group_keys = {}         # {group_id: bytes}  — chave simétrica Kg de cada grupo
-    group_names = {}        # {group_id: str}     — nome legível de cada grupo
+    group_keys = {}         # {group_id: bytes} chave simétrica Kg de cada grupo
+    group_names = {}        # {group_id: str} nome de cada grupo
     group_admin_ids = set() # group_ids onde o utilizador é admin
-    group_join_times = {}   # {group_id: str} — timestamp ISO de entrada no grupo
-    pending_invites = {}    # {group_id: {"from": str, "name": str}} — convites por aceitar
+    group_join_times = {}   # {group_id: str} tempo de entrada no grupo
+    pending_invites = {}    # {group_id: {"from": str, "name": str}}  convites por aceitar
     pending_group_distribution = {} # {username: group_id}
     inbox = {}
     offline_senders = set()

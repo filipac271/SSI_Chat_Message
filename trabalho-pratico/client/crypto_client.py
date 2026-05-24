@@ -16,12 +16,9 @@ import getpass
 _USERNAME_RE = re.compile(r'^[a-zA-Z0-9_-]{1,64}$')
 
 def validate_username(username: str) -> None:
-    """Garante que o username não contém caracteres que permitam path traversal."""
     if not _USERNAME_RE.match(username):
         print("Username inválido. Use apenas letras, números, _ ou - (máx. 64 caracteres).")
         sys.exit(1)
-
-
 
 
 # 1. Pega no caminho absoluto da pasta 'server'
@@ -132,9 +129,6 @@ def load_client_certificate(username) -> bytes:
     path = os.path.join(_CERTS_DIR, f"ca_{username}.pem")
     with open(path, "rb") as f:
         return f.read()
-
-
-
 
 
 def hash_password(password: str, salt: bytes) -> bytes:
