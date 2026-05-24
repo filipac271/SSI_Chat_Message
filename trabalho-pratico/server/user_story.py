@@ -9,20 +9,28 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 import json
 import base64
 
-# Chave AES-256 derivada da passphrase do servidor usada para cifrar users.json em repouso.
-# Inicializada em init_users_key() antes de qualquer acesso ao ficheiro.
+# Chaves AES-256 derivadas da passphrase do servidor para cifrar ficheiros em repouso.
+# Inicializadas em init_users_key() antes de qualquer acesso aos ficheiros.
 _users_key: bytes | None = None
+_groups_key: bytes | None = None
 
 
 def init_users_key(passphrase: str) -> None:
-    """Deriva a chave AES-256 para cifrar users.json a partir da passphrase do servidor."""
-    global _users_key
+    """Deriva as chaves AES-256 para cifrar users.json e groups.json a partir da passphrase do servidor."""
+    global _users_key, _groups_key
+    ikm = passphrase.encode("utf-8")
     _users_key = HKDF(
         algorithm=hashes.SHA256(),
         length=32,
         salt=None,
         info=b"users-file-key",
-    ).derive(passphrase.encode("utf-8"))
+    ).derive(ikm)
+    _groups_key = HKDF(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=None,
+        info=b"groups-file-key",
+    ).derive(ikm)
 
 
 def _encrypt_users(data: dict) -> bytes:
@@ -238,14 +246,59 @@ def delete_message_from_offline_sender(username, sender):
 _groups_lock = threading.Lock()
 
 
+def _encrypt_groups(data: dict) -> bytes:
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(_groups_key).encrypt(nonce, json.dumps(data).encode("utf-8"), b"groups-file")
+    return nonce + ciphertext
+
+
+def _decrypt_groups(raw: bytes) -> dict:
+    nonce, ciphertext = raw[:12], raw[12:]
+    plaintext = AESGCM(_groups_key).decrypt(nonce, ciphertext, b"groups-file")
+    return json.loads(plaintext.decode("utf-8"))
+
+
+def _atomic_write_groups(data: dict) -> None:
+    """Escreve groups.json cifrado de forma atómica."""
+    abs_path = os.path.abspath(_GROUPS_FILE)
+    dir_name = os.path.dirname(abs_path)
+    tmp_path = None
+    try:
+        with tempfile.NamedTemporaryFile(mode='wb', dir=dir_name, delete=False, suffix='.tmp') as tmp:
+            tmp.write(_encrypt_groups(data))
+            tmp_path = tmp.name
+        os.replace(tmp_path, abs_path)
+    except Exception:
+        if tmp_path:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+        raise
+
+
 def load_groups() -> dict:
     if not os.path.exists(_GROUPS_FILE):
         return {}
-    try:
-        with open(_GROUPS_FILE, "r") as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
-        return {}
+    if _groups_key is not None:
+        with open(_GROUPS_FILE, "rb") as f:
+            raw = f.read()
+        try:
+            return _decrypt_groups(raw)
+        except Exception:
+            # Migração: ficheiro ainda em JSON claro — re-encripta imediatamente
+            try:
+                data = json.loads(raw.decode("utf-8"))
+                _atomic_write_groups(data)
+                return data
+            except (json.JSONDecodeError, UnicodeDecodeError):
+                return {}
+    else:
+        try:
+            with open(_GROUPS_FILE, "r") as f:
+                return json.load(f)
+        except (json.JSONDecodeError, OSError):
+            return {}
 
 
 def register_group(group_id, name, admin, members, sub_admin=None):
@@ -259,7 +312,7 @@ def register_group(group_id, name, admin, members, sub_admin=None):
             "needs_rekey": False,
             "invited": [],
         }
-        _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+        _atomic_write_groups(groups)
 
 
 def add_invited_member(group_id, username):
@@ -269,7 +322,7 @@ def add_invited_member(group_id, username):
             invited = groups[group_id].setdefault("invited", [])
             if username not in invited:
                 invited.append(username)
-            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+            _atomic_write_groups(groups)
 
 
 def is_member_invited(group_id, username) -> bool:
@@ -287,7 +340,7 @@ def remove_invited_member(group_id, username):
             invited = groups[group_id].get("invited", [])
             if username in invited:
                 invited.remove(username)
-            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+            _atomic_write_groups(groups)
 
 
 def get_group(group_id):
@@ -301,7 +354,7 @@ def add_member_to_group(group_id, new_member):
         if group_id in groups:
             if new_member not in groups[group_id]["members"]:
                 groups[group_id]["members"].append(new_member)
-                _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+                _atomic_write_groups(groups)
                 return True
         return False
 
@@ -311,7 +364,7 @@ def clear_rekey_flag(group_id):
         groups = load_groups()
         if group_id in groups:
             groups[group_id]["needs_rekey"] = False
-            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+            _atomic_write_groups(groups)
 
 
 def promote_to_admin(group_id, new_admin):
@@ -321,7 +374,7 @@ def promote_to_admin(group_id, new_admin):
             groups[group_id]["admin"] = new_admin
             groups[group_id]["sub_admin"] = None
             groups[group_id]["needs_rekey"] = True
-            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+            _atomic_write_groups(groups)
 
 
 def delete_group(group_id):
@@ -329,7 +382,7 @@ def delete_group(group_id):
         groups = load_groups()
         if group_id in groups:
             del groups[group_id]
-            _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+            _atomic_write_groups(groups)
 
 
 def remove_member_from_group(group_id, member_to_remove):
@@ -340,14 +393,14 @@ def remove_member_from_group(group_id, member_to_remove):
                 groups[group_id]["members"].remove(member_to_remove)
                 # CRÍTICO: Alguém saiu, o Admin PRECISA de gerar nova chave
                 groups[group_id]["needs_rekey"] = True
-                _atomic_write_json(_GROUPS_FILE, groups, indent=4)
+                _atomic_write_groups(groups)
                 return True
         return False
 
 
 def register_group_control_to_offline_user(username, dados_client, from_user):
-    """Guarda um group_control offline, substituindo qualquer controlo anterior para o mesmo grupo.
-    Garante que o utilizador só processa o estado mais recente (ex: último invite) quando voltar online."""
+    # Guarda um group_control offline, substituindo qualquer controlo anterior para o mesmo grupo.
+    # Garante que o utilizador só processa o estado mais recente (ex: último invite) quando voltar online.
     with _offline_lock:
         if os.path.exists(_OFFLINE_FILE):
             with open(_OFFLINE_FILE, "r") as f:

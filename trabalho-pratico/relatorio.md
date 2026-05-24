@@ -186,7 +186,7 @@ Todas as escritas nos ficheiros de estado persistente (`users.json`, `offline_ms
 
 ### 9.1 Criação e convites
 
-Qualquer cliente pode criar um grupo com `/create_group <nome> <user1> <user2> ...`. O servidor gera um `group_id` único (prefixo `group_` seguido de 16 bytes aleatórios em hexadecimal) e regista o grupo em `data/groups.json` com os campos `admin`, `sub_admin`, `members` e `needs_rekey`.
+Qualquer cliente pode criar um grupo com `/create_group <nome> <user1> <user2> ...`. O servidor gera um `group_id` único (prefixo `group_` seguido de 16 bytes aleatórios em hexadecimal) e regista o grupo em `data/groups.json` com os campos `admin`, `sub_admin`, `members` e `needs_rekey`. Este ficheiro é **cifrado em repouso** com AES-256-GCM, usando uma chave derivada da passphrase do servidor via HKDF-SHA256 com `info=b"groups-file-key"` — chave separada da usada para `users.json`, seguindo o princípio de separação de chaves por contexto. Um atacante com acesso ao sistema de ficheiros não consegue ler a estrutura dos grupos, os seus membros nem o estado de rekey sem conhecer a passphrase do servidor.
 
 Ao criar o grupo, o servidor valida o formato de cada username convidado e envia convites (`group_invite`) a todos os membros iniciais. Para cada convite enviado, o servidor regista o username no campo `invited` do grupo em `groups.json`, criando uma lista de membros com convite pendente. Se algum membro estiver offline, o convite é guardado para entrega diferida.
 
@@ -325,7 +325,8 @@ A chave de grupo Kg não é permanente: sempre que a composição do grupo muda 
 | Cifra de chave efémera/Kg (key wrapping) | RSA-OAEP SHA-256                               |
 | Assinatura da entrega de Kg              | RSA-PSS SHA-256                                |
 | Hash de password                         | Argon2id (64 MB, 3 iter, 4 lanes)              |
-| Cifra de `users.json` em repouso         | AES-256-GCM (chave via HKDF-SHA256)            |
+| Cifra de `users.json` em repouso         | AES-256-GCM (chave via HKDF-SHA256, `info=b"users-file-key"`)  |
+| Cifra de `groups.json` em repouso        | AES-256-GCM (chave via HKDF-SHA256, `info=b"groups-file-key"`) |
 | Comparação de hashes                     | `hmac.compare_digest` (tempo constante)        |
 | Certificados                             | X.509 v3 assinados com ECDSA SHA-256           |
 | Verificação de certificados              | Assinatura ECDSA + validade temporal           |
@@ -343,7 +344,8 @@ Num ambiente de produção ou numa máquina partilhada, os ficheiros sensíveis 
 | `certs/ca_pkey.pem`                         | `600`     | Chave privada da CA, cifrada com a passphrase do servidor. `600` garante que nenhum outro utilizador do sistema consegue sequer ler o ficheiro — a passphrase não basta se o ficheiro for exfiltrado, mas remove esse vetor. O comprometimento desta chave permitiria forjar certificados de qualquer cliente. |
 | `certs/pk_*.pem`                            | `600`     | Chaves privadas dos clientes, cifradas com a password de cada utilizador. A cifra protege o conteúdo, mas `600` impede que outros processos ou utilizadores copiem o ficheiro e tentem ataques de dicionário offline sobre a password. |
 | `data/users.json`                           | `600`     | Cifrado com AES-256-GCM (chave derivada da passphrase do servidor). Mesmo cifrado, `600` aplica defesa em profundidade: um atacante sem acesso ao ficheiro não pode sequer tentar decifrar, independentemente de encontrar uma vulnerabilidade futura na cifra. |
-| `data/offline_msg.json`, `data/groups.json` | `600`     | Não contêm conteúdo de mensagens em claro, mas revelam o grafo social — quem fala com quem, que grupos existem, quem são os membros. Esta informação tem valor para um atacante mesmo sem acesso ao conteúdo cifrado. |
+| `data/groups.json`                          | `600`     | Cifrado com AES-256-GCM (chave derivada da passphrase do servidor). `600` aplica defesa em profundidade, tal como `users.json`. |
+| `data/offline_msg.json`                     | `600`     | Não contém conteúdo de mensagens em claro, mas revela o grafo social — quem tem mensagens pendentes de quem. Esta informação tem valor para um atacante mesmo sem acesso ao conteúdo cifrado. |
 | `certs/ca_cert.pem`, `certs/ca_*.pem`       | `644`     | Certificados públicos, por definição destinados a ser partilhados. Qualquer cliente que se ligue ao servidor recebe este certificado para verificar a CA. Não há razão para restringir a leitura. |
 | `data/`, `certs/`                           | `700`     | Sem `700` nas diretórias, um utilizador sem permissão para ler os ficheiros individuais poderia listar os nomes dos ficheiros presentes — revelando, por exemplo, que existem chaves privadas para determinados utilizadores. `700` elimina essa fuga de metadados. |
 
@@ -367,11 +369,7 @@ Não existe mecanismo de revogação de certificados (CRL ou OCSP). Se a chave p
 
 A chave AES-256 que cifra `data/users.json` em repouso é derivada da passphrase do servidor usando HKDF-SHA256, que é uma função rápida sem fator de custo computacional. Embora o conteúdo do ficheiro (hashes Argon2id) ofereça proteção robusta contra ataques de dicionário sobre as passwords dos utilizadores, a própria passphrase do servidor estaria sujeita a ataques de dicionário mais rápidos caso o ficheiro fosse exfiltrado. Uma solução mais robusta usaria Argon2id ou PBKDF2 também para derivar esta chave.
 
-### 14.4 Ausência de proteção de metadados de grupo
-
-O ficheiro `data/groups.json` não é cifrado em repouso (ao contrário de `users.json`). Contém a estrutura dos grupos, os seus membros e o estado de rekey. Um atacante com acesso ao sistema de ficheiros do servidor pode ler o grafo social dos grupos sem necessidade de comprometer qualquer chave criptográfica. A cifra deste ficheiro seria direta (usando o mesmo mecanismo de `users.json`), mas optou-se por não o fazer para simplificar a implementação no âmbito deste projeto.
-
-### 14.5 Forward secrecy limitada no histórico local
+### 14.4 Forward secrecy limitada no histórico local
 
 O histórico de conversas é cifrado com uma **chave de histórico fixa** por utilizador, guardada cifrada com a chave pública RSA do utilizador. Esta chave não roda. Isto significa que se a chave privada RSA de um utilizador for comprometida no futuro, um atacante que também tenha acesso ao ficheiro de histórico em disco consegue decifrar todas as conversas passadas. A solução ideal usaria derivação de chave por período ou por conversa, mas isso aumentaria significativamente a complexidade de gestão do histórico.
 
