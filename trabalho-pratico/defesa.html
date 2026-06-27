@@ -1,0 +1,1499 @@
+<!DOCTYPE html>
+<html lang="pt">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SSI G22 — Sistema de Mensagens Seguras</title>
+  <style>
+    :root {
+      --bg: #0d1117;
+      --surface: #161b22;
+      --surface2: #21262d;
+      --border: #30363d;
+      --accent: #58a6ff;
+      --accent2: #3fb950;
+      --accent3: #f78166;
+      --accent4: #d2a8ff;
+      --accent5: #ffa657;
+      --text: #e6edf3;
+      --text2: #8b949e;
+      --text3: #c9d1d9;
+      --warning: #e3b341;
+      --danger: #f85149;
+      --success: #3fb950;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Sans', sans-serif;
+      line-height: 1.6;
+    }
+
+    /* NAV */
+    nav {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(13, 17, 23, 0.95);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 0.75rem 2rem;
+      display: flex;
+      gap: 1.5rem;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+    nav a {
+      color: var(--text2);
+      text-decoration: none;
+      font-size: 0.85rem;
+      transition: color 0.2s;
+    }
+    nav a:hover { color: var(--accent); }
+    nav .brand {
+      color: var(--accent);
+      font-weight: 700;
+      font-size: 1rem;
+      margin-right: 1rem;
+    }
+
+    /* HERO */
+    .hero {
+      background: linear-gradient(135deg, #0d1117 0%, #161b22 50%, #0d1117 100%);
+      border-bottom: 1px solid var(--border);
+      padding: 4rem 2rem 3rem;
+      text-align: center;
+    }
+    .hero .badge {
+      display: inline-block;
+      background: rgba(88, 166, 255, 0.1);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.3);
+      padding: 0.3rem 0.9rem;
+      border-radius: 9999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      margin-bottom: 1.2rem;
+    }
+    .hero h1 {
+      font-size: clamp(2rem, 5vw, 3.2rem);
+      font-weight: 800;
+      background: linear-gradient(135deg, var(--accent), var(--accent4));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 0.75rem;
+    }
+    .hero p {
+      color: var(--text2);
+      font-size: 1.1rem;
+      max-width: 600px;
+      margin: 0 auto 2rem;
+    }
+    .hero .meta {
+      display: flex;
+      gap: 2rem;
+      justify-content: center;
+      flex-wrap: wrap;
+    }
+    .hero .meta-item {
+      text-align: center;
+    }
+    .hero .meta-item .val {
+      font-size: 1.8rem;
+      font-weight: 800;
+      color: var(--accent);
+    }
+    .hero .meta-item .lbl {
+      font-size: 0.8rem;
+      color: var(--text2);
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    /* CONTAINER */
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 2rem;
+    }
+
+    /* SECTIONS */
+    section {
+      margin-bottom: 3.5rem;
+    }
+    .section-header {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      margin-bottom: 1.5rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .section-header .icon {
+      font-size: 1.4rem;
+    }
+    .section-header h2 {
+      font-size: 1.5rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .section-header .tag {
+      margin-left: auto;
+      background: rgba(88, 166, 255, 0.1);
+      color: var(--accent);
+      border: 1px solid rgba(88, 166, 255, 0.25);
+      border-radius: 9999px;
+      padding: 0.2rem 0.7rem;
+      font-size: 0.75rem;
+      font-weight: 600;
+    }
+
+    h3 {
+      font-size: 1.1rem;
+      font-weight: 700;
+      color: var(--accent4);
+      margin: 1.5rem 0 0.75rem;
+    }
+    h4 {
+      font-size: 0.95rem;
+      font-weight: 600;
+      color: var(--accent5);
+      margin: 1rem 0 0.5rem;
+    }
+    p { color: var(--text3); margin-bottom: 0.75rem; }
+
+    /* CARDS */
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.25rem 1.5rem;
+      margin-bottom: 1rem;
+    }
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+      gap: 1rem;
+    }
+    .card-sm {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+    }
+    .card-sm h4 { margin-top: 0; }
+
+    /* FLOW DIAGRAM */
+    .flow {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 1.5rem;
+      margin-bottom: 1rem;
+      overflow-x: auto;
+    }
+    .flow-steps {
+      display: flex;
+      align-items: flex-start;
+      gap: 0;
+      min-width: 600px;
+    }
+    .flow-step {
+      flex: 1;
+      text-align: center;
+      position: relative;
+    }
+    .flow-step:not(:last-child)::after {
+      content: '→';
+      position: absolute;
+      right: -0.6rem;
+      top: 1.1rem;
+      color: var(--accent);
+      font-size: 1.2rem;
+      font-weight: 700;
+    }
+    .flow-step .num {
+      background: var(--accent);
+      color: var(--bg);
+      width: 2rem;
+      height: 2rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 0.85rem;
+      margin: 0 auto 0.5rem;
+    }
+    .flow-step .lbl {
+      font-size: 0.78rem;
+      color: var(--text3);
+      line-height: 1.3;
+    }
+    .flow-step .sub {
+      font-size: 0.68rem;
+      color: var(--text2);
+      margin-top: 0.2rem;
+    }
+
+    /* TABLE */
+    .table-wrap { overflow-x: auto; margin-bottom: 1rem; }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.88rem;
+    }
+    thead tr {
+      background: var(--surface2);
+    }
+    th {
+      padding: 0.7rem 1rem;
+      text-align: left;
+      color: var(--text2);
+      font-weight: 600;
+      font-size: 0.8rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      border-bottom: 2px solid var(--border);
+    }
+    td {
+      padding: 0.65rem 1rem;
+      border-bottom: 1px solid var(--border);
+      color: var(--text3);
+      vertical-align: top;
+    }
+    tr:hover td { background: rgba(255,255,255,0.02); }
+    td code, th code {
+      background: rgba(88, 166, 255, 0.1);
+      color: var(--accent);
+      padding: 0.1rem 0.35rem;
+      border-radius: 4px;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.82em;
+    }
+
+    /* CODE BLOCK */
+    pre {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      overflow-x: auto;
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+      font-size: 0.83rem;
+      line-height: 1.6;
+      color: var(--text3);
+      margin-bottom: 1rem;
+    }
+    code {
+      font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+    }
+
+    /* BADGES */
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      margin-bottom: 1rem;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      padding: 0.3rem 0.75rem;
+      border-radius: 9999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+    .badge-blue { background: rgba(88, 166, 255, 0.12); color: var(--accent); border: 1px solid rgba(88, 166, 255, 0.3); }
+    .badge-green { background: rgba(63, 185, 80, 0.12); color: var(--success); border: 1px solid rgba(63, 185, 80, 0.3); }
+    .badge-purple { background: rgba(210, 168, 255, 0.12); color: var(--accent4); border: 1px solid rgba(210, 168, 255, 0.3); }
+    .badge-orange { background: rgba(255, 166, 87, 0.12); color: var(--accent5); border: 1px solid rgba(255, 166, 87, 0.3); }
+    .badge-red { background: rgba(248, 81, 73, 0.12); color: var(--danger); border: 1px solid rgba(248, 81, 73, 0.3); }
+    .badge-yellow { background: rgba(227, 179, 65, 0.12); color: var(--warning); border: 1px solid rgba(227, 179, 65, 0.3); }
+
+    /* ALERT */
+    .alert {
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 1rem;
+      font-size: 0.9rem;
+      display: flex;
+      gap: 0.75rem;
+    }
+    .alert-info { background: rgba(88, 166, 255, 0.08); border: 1px solid rgba(88, 166, 255, 0.25); color: var(--text3); }
+    .alert-warn { background: rgba(227, 179, 65, 0.08); border: 1px solid rgba(227, 179, 65, 0.25); color: var(--text3); }
+    .alert-success { background: rgba(63, 185, 80, 0.08); border: 1px solid rgba(63, 185, 80, 0.25); color: var(--text3); }
+
+    /* LIST */
+    ul.styled, ol.styled {
+      padding-left: 1.5rem;
+      color: var(--text3);
+      margin-bottom: 0.75rem;
+    }
+    ul.styled li, ol.styled li { margin-bottom: 0.4rem; }
+    ul.styled li::marker { color: var(--accent); }
+    ol.styled li::marker { color: var(--accent); font-weight: 700; }
+
+    /* COMMAND LIST */
+    .cmd-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+      gap: 0.5rem;
+    }
+    .cmd-item {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.6rem 0.9rem;
+      display: flex;
+      gap: 0.75rem;
+      align-items: flex-start;
+    }
+    .cmd-item .cmd {
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.82rem;
+      color: var(--accent);
+      white-space: nowrap;
+      flex-shrink: 0;
+      min-width: 150px;
+    }
+    .cmd-item .desc {
+      font-size: 0.82rem;
+      color: var(--text2);
+    }
+
+    /* FS LEVELS */
+    .fs-level {
+      display: flex;
+      gap: 1rem;
+      align-items: flex-start;
+      margin-bottom: 0.75rem;
+      padding: 0.75rem 1rem;
+      background: var(--surface2);
+      border-radius: 8px;
+      border-left: 3px solid var(--accent2);
+    }
+    .fs-level .lvl-badge {
+      background: var(--accent2);
+      color: var(--bg);
+      padding: 0.2rem 0.5rem;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .fs-level .lvl-text {
+      font-size: 0.88rem;
+      color: var(--text3);
+    }
+
+    /* ARCHITECTURE DIAGRAM (text-based) */
+    .arch-box {
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.78rem;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.5rem;
+      color: var(--text3);
+      overflow-x: auto;
+      line-height: 1.5;
+      margin-bottom: 1rem;
+      white-space: pre;
+    }
+
+    /* THREAD VISUAL */
+    .threads {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 1rem;
+      margin-bottom: 1rem;
+    }
+    .thread-card {
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+    }
+    .thread-card .t-name {
+      font-family: monospace;
+      font-size: 0.85rem;
+      color: var(--accent4);
+      font-weight: 700;
+      margin-bottom: 0.5rem;
+    }
+    .thread-card ul {
+      list-style: none;
+      padding: 0;
+    }
+    .thread-card ul li {
+      font-size: 0.8rem;
+      color: var(--text2);
+      padding: 0.2rem 0;
+      padding-left: 1rem;
+      position: relative;
+    }
+    .thread-card ul li::before {
+      content: '›';
+      position: absolute;
+      left: 0;
+      color: var(--accent);
+    }
+
+    /* DECISION TABLE */
+    .decision-row {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem 1.25rem;
+      margin-bottom: 0.75rem;
+      display: grid;
+      grid-template-columns: auto 1fr 1fr;
+      gap: 1rem;
+      align-items: start;
+    }
+    .decision-row .d-num {
+      background: var(--accent);
+      color: var(--bg);
+      width: 1.8rem;
+      height: 1.8rem;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 0.8rem;
+      flex-shrink: 0;
+    }
+    .decision-row .d-title {
+      font-weight: 700;
+      color: var(--text);
+      font-size: 0.9rem;
+      margin-bottom: 0.3rem;
+    }
+    .decision-row .d-body {
+      font-size: 0.85rem;
+      color: var(--text3);
+    }
+    .decision-row .d-why {
+      font-size: 0.82rem;
+      color: var(--text2);
+      border-left: 2px solid var(--accent2);
+      padding-left: 0.75rem;
+    }
+    .decision-row .d-why strong {
+      color: var(--accent2);
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+
+    @media (max-width: 700px) {
+      .decision-row { grid-template-columns: 1fr; }
+      .hero .meta { gap: 1rem; }
+    }
+
+    /* FILE TREE */
+    .tree {
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 0.82rem;
+      background: var(--surface2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.25rem 1.5rem;
+      color: var(--text3);
+      line-height: 1.8;
+      overflow-x: auto;
+    }
+    .tree .dir { color: var(--accent); font-weight: 600; }
+    .tree .file { color: var(--text3); }
+    .tree .comment { color: var(--text2); }
+
+    /* FOOTER */
+    footer {
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      padding: 2rem;
+      text-align: center;
+      color: var(--text2);
+      font-size: 0.85rem;
+    }
+
+    /* SCROLLBAR */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text2); }
+  </style>
+</head>
+<body>
+
+<nav>
+  <span class="brand">SSI G22</span>
+  <a href="#overview">Visão Geral</a>
+  <a href="#arquitetura">Arquitetura</a>
+  <a href="#handshake">Handshake</a>
+  <a href="#autenticacao">Autenticação</a>
+  <a href="#mensagens">Mensagens 1:1</a>
+  <a href="#p2p">P2P</a>
+  <a href="#grupos">Grupos</a>
+  <a href="#forward-secrecy">Forward Secrecy</a>
+  <a href="#threads">Threading</a>
+  <a href="#decisoes">Decisões</a>
+  <a href="#cripto">Criptografia</a>
+  <a href="#limitacoes">Limitações</a>
+  <a href="#comandos">Comandos</a>
+</nav>
+
+<!-- HERO -->
+<div class="hero">
+  <div class="badge">Segurança de Sistemas Informáticos · G22</div>
+  <h1>Sistema de Mensagens Seguras</h1>
+  <p>Plataforma de comunicação cifrada com suporte a mensagens 1:1, P2P direto, grupos e forward secrecy multi-nível.</p>
+  <div class="meta">
+    <div class="meta-item">
+      <div class="val">2 569</div>
+      <div class="lbl">Linhas Python</div>
+    </div>
+    <div class="meta-item">
+      <div class="val">47</div>
+      <div class="lbl">Commits</div>
+    </div>
+    <div class="meta-item">
+      <div class="val">5</div>
+      <div class="lbl">Níveis de FS</div>
+    </div>
+    <div class="meta-item">
+      <div class="val">AES-256</div>
+      <div class="lbl">Cifra Simétrica</div>
+    </div>
+  </div>
+</div>
+
+<div class="container">
+
+<!-- VISÃO GERAL -->
+<section id="overview">
+  <div class="section-header">
+    <span class="icon">🎯</span>
+    <h2>Visão Geral</h2>
+    <span class="tag">Objetivo</span>
+  </div>
+
+  <div class="card">
+    <p>
+      Este trabalho implementa um sistema de mensagens seguras cliente-servidor em Python, com encriptação ponta a ponta, canais P2P diretos, mensagens de grupo e múltiplas camadas de forward secrecy. O servidor age apenas como router — nunca lê o conteúdo das mensagens.
+    </p>
+  </div>
+
+  <div class="card-grid">
+    <div class="card-sm">
+      <h4>Stack Tecnológico</h4>
+      <div class="badge-row">
+        <span class="badge badge-blue">Python 3.13</span>
+        <span class="badge badge-green">cryptography 48.0</span>
+        <span class="badge badge-purple">argon2-cffi</span>
+        <span class="badge badge-orange">TCP Sockets</span>
+      </div>
+    </div>
+    <div class="card-sm">
+      <h4>Funcionalidades Implementadas</h4>
+      <ul class="styled">
+        <li>Mensagens 1:1 com E2E</li>
+        <li>Canal P2P direto sem servidor</li>
+        <li>Grupos com admin e rekey</li>
+        <li>Mensagens offline</li>
+        <li>Histórico cifrado localmente</li>
+        <li>Rotação automática de chaves de sessão</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ARQUITETURA -->
+<section id="arquitetura">
+  <div class="section-header">
+    <span class="icon">🏗️</span>
+    <h2>Arquitetura do Sistema</h2>
+    <span class="tag">Estrutura</span>
+  </div>
+
+  <div class="arch-box">┌──────────────────────────────────────────────────────────────────────────┐
+│                         SISTEMA DE MENSAGENS SEGURAS                    │
+├──────────────┬────────────────────────────────────┬─────────────────────┤
+│   CLIENTE A  │            SERVIDOR                │     CLIENTE B       │
+│              │                                    │                     │
+│  client.py   │  server.py ← server_utils.py      │  client.py          │
+│  client_     │  user_story.py ← ca.py            │  client_utils.py    │
+│  utils.py    │                                    │  crypto_client.py   │
+│  crypto_     │  data/                             │                     │
+│  client.py   │  ├── users.json (AES-256-GCM)     │  certs/             │
+│              │  ├── groups.json (AES-256-GCM)    │  ├── ca_user.pem    │
+│  certs/      │  └── offline_msg.json             │  ├── pk_user.pem    │
+│  history_    │                                    │  ├── history_*.json │
+│  *.json      │  certs/                           │  └── groups_*.json  │
+│              │  ├── ca_cert.pem                  │                     │
+│  [Sessão]    │  └── ca_pkey.pem (cifrado)        │  [Sessão]           │
+│  ECDH efém. ─┼─ handshake ─────────────────────── ECDH efém.          │
+│              │                                    │                     │
+│  ↕ P2P direto (sem servidor) ─────────────────────↕                   │
+└──────────────┴────────────────────────────────────┴─────────────────────┘</div>
+
+  <h3>Estrutura de Ficheiros</h3>
+  <div class="tree">
+<span class="dir">trabalho-pratico/</span>
+├── <span class="dir">client/</span>
+│   ├── <span class="file">client.py</span>          <span class="comment">402 linhas — loop principal, 4 threads</span>
+│   ├── <span class="file">client_utils.py</span>    <span class="comment">1049 linhas — processamento de comandos, E2E, grupos, histórico</span>
+│   └── <span class="file">crypto_client.py</span>   <span class="comment">gestão de chaves RSA e derivação de chaves</span>
+├── <span class="dir">server/</span>
+│   ├── <span class="file">server.py</span>          <span class="comment">312 linhas — loop de aceitação de conexões</span>
+│   ├── <span class="file">server_utils.py</span>    <span class="comment">processamento de mensagens, routing</span>
+│   ├── <span class="file">user_story.py</span>      <span class="comment">422 linhas — persistência de utilizadores, grupos, mensagens offline</span>
+│   └── <span class="file">ca.py</span>              <span class="comment">Autoridade de Certificação com ECDSA SECP256R1</span>
+├── <span class="dir">common/</span>
+│   ├── <span class="file">crypto_utils.py</span>    <span class="comment">124 linhas — primitivas AES-256-GCM, ECDH, HKDF</span>
+│   └── <span class="file">p2p_utils.py</span>       <span class="comment">260 linhas — protocolo P2P completo</span>
+├── <span class="dir">certs/</span>              <span class="comment">certificados, chaves privadas cifradas, histórico</span>
+├── <span class="dir">data/</span>               <span class="comment">dados do servidor (todos cifrados)</span>
+└── <span class="file">relatorio.md</span>       <span class="comment">385 linhas — documentação de design</span>
+  </div>
+</section>
+
+<!-- HANDSHAKE -->
+<section id="handshake">
+  <div class="section-header">
+    <span class="icon">🤝</span>
+    <h2>Handshake de Sessão (ECDH Efémero)</h2>
+    <span class="tag">Forward Secrecy</span>
+  </div>
+
+  <p>Cada ligação TCP estabelece uma chave de sessão efémera via ECDH. As chaves efémeras são descartadas imediatamente após a derivação da chave de sessão — base da forward secrecy de sessão.</p>
+
+  <div class="flow">
+    <div class="flow-steps">
+      <div class="flow-step">
+        <div class="num">1</div>
+        <div class="lbl">Cliente gera<br/>par EC efémero</div>
+        <div class="sub">SECP256R1</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">2</div>
+        <div class="lbl">Envia pub key<br/>ao servidor</div>
+        <div class="sub">TCP cleartext</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">3</div>
+        <div class="lbl">Servidor gera<br/>par EC efémero</div>
+        <div class="sub">SECP256R1</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">4</div>
+        <div class="lbl">Ambos derivam<br/>segredo ECDH</div>
+        <div class="sub">shared = ECDH(priv, pub)</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">5</div>
+        <div class="lbl">Salt determinístico</div>
+        <div class="sub">SHA256(sorted pubs)</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">6</div>
+        <div class="lbl">Chave de sessão</div>
+        <div class="sub">HKDF-SHA256<br/>AES-256-GCM</div>
+      </div>
+    </div>
+  </div>
+
+  <pre>
+# derivação da chave de sessão (common/crypto_utils.py)
+salt = SHA256(sorted([client_pub_bytes, server_pub_bytes]))
+session_key = HKDF(
+    algorithm=SHA256,
+    length=32,
+    salt=salt,
+    info=b'ecdh-session-key'
+).derive(shared_secret)
+
+# todas as mensagens usam AES-256-GCM com AAD = b'session-msg'
+# chaves efémeras descartadas após derivação</pre>
+
+  <div class="alert alert-success">
+    <span>✅</span>
+    <span><strong>Rotação de Chave de Sessão:</strong> A cada 2 mensagens trocadas, o cliente inicia nova troca ECDH efémera. A chave antiga é descartada. Implementado por contador de mensagens (<code>ephemeral_key_interval = 2</code>).</span>
+  </div>
+</section>
+
+<!-- AUTENTICAÇÃO -->
+<section id="autenticacao">
+  <div class="section-header">
+    <span class="icon">🔐</span>
+    <h2>Registo e Autenticação</h2>
+    <span class="tag">PKI + Argon2id</span>
+  </div>
+
+  <h3>Fluxo de Registo</h3>
+  <div class="flow">
+    <div class="flow-steps">
+      <div class="flow-step">
+        <div class="num">1</div>
+        <div class="lbl">Cliente gera<br/>RSA-2048</div>
+        <div class="sub">chave privada cifrada<br/>com password</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">2</div>
+        <div class="lbl">Servidor gera<br/>salt aleatório</div>
+        <div class="sub">16 bytes, os.urandom</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">3</div>
+        <div class="lbl">Cliente deriva hash</div>
+        <div class="sub">Argon2id<br/>64MB, 3 iter, 4 lanes</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">4</div>
+        <div class="lbl">Servidor armazena</div>
+        <div class="sub">hash + salt + cert<br/>em users.json cifrado</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">5</div>
+        <div class="lbl">CA emite cert X.509</div>
+        <div class="sub">ECDSA SECP256R1<br/>válido 6 meses</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card-grid">
+    <div class="card-sm">
+      <h4>Argon2id — Parâmetros</h4>
+      <div class="table-wrap">
+        <table>
+          <tr><td>Memória</td><td><code>64 MB</code></td></tr>
+          <tr><td>Iterações</td><td><code>3</code></td></tr>
+          <tr><td>Paralelismo</td><td><code>4 lanes</code></td></tr>
+          <tr><td>Output</td><td><code>32 bytes</code></td></tr>
+          <tr><td>Salt</td><td><code>16 bytes aleatorios</code></td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="card-sm">
+      <h4>Proteção contra Timing Attacks</h4>
+      <p>A comparação do hash de password usa <code>hmac.compare_digest()</code> — tempo constante independente da posição do primeiro byte diferente.</p>
+      <h4>users.json cifrado</h4>
+      <p>Todo o ficheiro de utilizadores é cifrado com AES-256-GCM. A chave deriva via <code>HKDF-SHA256</code> da passphrase do servidor.</p>
+    </div>
+  </div>
+
+  <h3>Autoridade de Certificação (CA)</h3>
+  <div class="card">
+    <ul class="styled">
+      <li>Servidor mantém a sua própria CA com ECDSA SECP256R1</li>
+      <li>Chave privada da CA cifrada com passphrase do servidor (<code>BestAvailableEncryption</code>)</li>
+      <li>Certificados X.509 emitidos para cada utilizador na altura do registo</li>
+      <li>Clientes verificam certificados dos peers (assinatura + datas de validade)</li>
+      <li>Validade dos certificados: 6 meses</li>
+    </ul>
+  </div>
+</section>
+
+<!-- MENSAGENS 1:1 -->
+<section id="mensagens">
+  <div class="section-header">
+    <span class="icon">💬</span>
+    <h2>Mensagens 1:1 (End-to-End)</h2>
+    <span class="tag">Dupla Camada</span>
+  </div>
+
+  <p>As mensagens usam uma arquitectura de <strong>dupla camada de cifra</strong>: camada de sessão (roteamento) + camada E2E (conteúdo).</p>
+
+  <div class="arch-box">REMETENTE                                    DESTINATÁRIO
+
+  Mensagem em claro
+       │
+       ▼
+  ┌──────────────────────────────────────┐
+  │  CAMADA E2E                          │
+  │  1. Gera chave AES-256 efémera       │
+  │     (os.urandom(32) por mensagem)    │
+  │  2. Cifra mensagem: AES-256-GCM      │
+  │  3. Cifra chave com RSA-OAEP-SHA256  │
+  │     da chave pública do destinatário │
+  └──────────────────────────────────────┘
+       │ {ciphertext_msg + ciphertext_key}
+       ▼
+  ┌──────────────────────────────────────┐
+  │  CAMADA DE SESSÃO                    │
+  │  Cifra envelope com chave de sessão  │
+  │  AES-256-GCM, AAD = b"session-msg"  │
+  └──────────────────────────────────────┘
+       │                                       ▼ (servidor faz routing)
+       └────────────────────────────────► Decifra sessão
+                                           Decifra Kg com RSA privado
+                                           Decifra mensagem com Kg</div>
+
+  <div class="alert alert-info">
+    <span>ℹ️</span>
+    <span><strong>O servidor nunca vê o conteúdo.</strong> O servidor decifra apenas a camada de sessão, que contém metadados de routing (destinatário, tipo). O conteúdo permanece cifrado com a chave pública RSA do destinatário.</span>
+  </div>
+
+  <h3>Mensagens Offline</h3>
+  <div class="card">
+    <ul class="styled">
+      <li>Se o destinatário estiver offline, o servidor guarda a mensagem (já cifrada E2E) em <code>data/offline_msg.json</code></li>
+      <li>Ao fazer login, o servidor envia todas as mensagens pendentes num único pacote <code>type: offline</code></li>
+      <li>Cliente decifra cada mensagem individualmente com a sua chave RSA privada</li>
+      <li>Após leitura (<code>/ler</code>), o cliente envia <code>ack_offline</code> e o servidor remove as mensagens</li>
+    </ul>
+  </div>
+</section>
+
+<!-- P2P -->
+<section id="p2p">
+  <div class="section-header">
+    <span class="icon">🔗</span>
+    <h2>Canal P2P Direto</h2>
+    <span class="tag">Sem Servidor</span>
+  </div>
+
+  <p>O canal P2P permite comunicação <strong>direta entre clientes sem o servidor como intermediário</strong>, usando ECDH para chave partilhada sem o servidor a conhecer.</p>
+
+  <h3>Fase de Negociação (via Servidor)</h3>
+  <div class="flow">
+    <div class="flow-steps">
+      <div class="flow-step">
+        <div class="num">1</div>
+        <div class="lbl">Cliente A envia<br/>p2p_request</div>
+        <div class="sub">IP, porta, pub EC efém.</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">2</div>
+        <div class="lbl">Servidor valida IP</div>
+        <div class="sub">listen_ip == IP real<br/>(anti-spoofing)</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">3</div>
+        <div class="lbl">Cliente B envia<br/>p2p_request</div>
+        <div class="sub">para Cliente A</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">4</div>
+        <div class="lbl">Servidor detecta match</div>
+        <div class="sub">envia info a ambos<br/>remove requests</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">5</div>
+        <div class="lbl">Ambos derivam<br/>chave ECDH</div>
+        <div class="sub">sem servidor envolvido</div>
+      </div>
+    </div>
+  </div>
+
+  <h3>Autenticação P2P</h3>
+  <div class="card">
+    <p>A autenticação é <strong>implícita</strong>: o conector envia um <code>p2p_hello</code> cifrado com a chave ECDH derivada. O listener decifra e verifica o campo <code>from_user</code>. Apenas quem possui a chave EC privada correta consegue produzir uma mensagem válida.</p>
+  </div>
+
+  <h3>Rotação de Chave P2P (Forward Secrecy)</h3>
+  <div class="card">
+    <p>A cada <code>p2p_key_interval = 2</code> mensagens trocadas:</p>
+    <ol class="styled">
+      <li>Iniciador gera novo par EC, envia pub cifrado com chave antiga</li>
+      <li>Responder gera novo par EC, deriva nova chave partilhada</li>
+      <li>Responder envia ACK com o seu novo pub (cifrado com chave antiga por segurança)</li>
+      <li>Iniciador deriva nova chave com pending key + novo pub do responder</li>
+      <li>Ambos descartam chave antiga — forward secrecy garantida</li>
+    </ol>
+  </div>
+
+  <div class="alert alert-info">
+    <span>ℹ️</span>
+    <span><strong>Porta 0:</strong> O listener P2P faz bind na porta 0, deixando o SO atribuir uma porta livre atomicamente. Elimina a race condition TOCTOU que existiria ao selecionar uma porta manualmente.</span>
+  </div>
+</section>
+
+<!-- GRUPOS -->
+<section id="grupos">
+  <div class="section-header">
+    <span class="icon">👥</span>
+    <h2>Mensagens de Grupo</h2>
+    <span class="tag">Kg + Rekey</span>
+  </div>
+
+  <h3>Distribuição da Chave de Grupo (Kg)</h3>
+  <div class="flow">
+    <div class="flow-steps">
+      <div class="flow-step">
+        <div class="num">1</div>
+        <div class="lbl">Admin cria grupo</div>
+        <div class="sub">gera Kg: os.urandom(32)</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">2</div>
+        <div class="lbl">Membro aceita convite</div>
+        <div class="sub">/aceitar</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">3</div>
+        <div class="lbl">Admin obtém cert.<br/>do membro</div>
+        <div class="sub">verifica assinatura CA</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">4</div>
+        <div class="lbl">Admin cifra Kg<br/>+ assina</div>
+        <div class="sub">RSA-OAEP + RSA-PSS</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">5</div>
+        <div class="lbl">Membro verifica<br/>assinatura</div>
+        <div class="sub">cert admin → pub key<br/>→ verifica sig</div>
+      </div>
+      <div class="flow-step">
+        <div class="num">6</div>
+        <div class="lbl">Membro decifra Kg</div>
+        <div class="sub">com RSA privado</div>
+      </div>
+    </div>
+  </div>
+
+  <h3>Assinatura na Entrega de Kg</h3>
+  <div class="card">
+    <pre>
+# admin assina para autenticar a entrega
+signature = RSA-PSS(
+    data = group_id + username + Kg_encrypted,
+    key  = admin_private_key,
+    hash = SHA256
+)
+
+# membro verifica:
+# 1. Verifica certificado do admin (assinatura CA)
+# 2. Extrai chave pública do cert verificado
+# 3. Verifica assinatura com essa chave pública</pre>
+    <p>O AAD das mensagens de grupo é o <code>group_id</code> — impede reutilização de ciphertexts entre grupos diferentes mesmo que Kg seja partilhada.</p>
+  </div>
+
+  <div class="card-grid">
+    <div class="card-sm">
+      <h4>Rekey (Rotação de Chave de Grupo)</h4>
+      <ul class="styled">
+        <li>Ativado na <strong>expulsão ou saída de membro</strong></li>
+        <li>Servidor ativa flag <code>needs_rekey = True</code></li>
+        <li>Admin não consegue enviar mensagens até concluir rekey</li>
+        <li>Admin gera novo Kg e distribui a todos os membros atuais</li>
+        <li>Membros removidos perdem acesso a mensagens futuras</li>
+      </ul>
+    </div>
+    <div class="card-sm">
+      <h4>Sucessão de Admin</h4>
+      <ul class="styled">
+        <li>Primeiro membro convidado torna-se sub-admin</li>
+        <li>Se o admin sair, sub-admin é promovido</li>
+        <li>Novo admin deve fazer rekey imediatamente</li>
+        <li>Garante que admin antigo não lê mensagens futuras</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- FORWARD SECRECY -->
+<section id="forward-secrecy">
+  <div class="section-header">
+    <span class="icon">🛡️</span>
+    <h2>Forward Secrecy Multi-Nível</h2>
+    <span class="tag">5 Níveis</span>
+  </div>
+
+  <p>O sistema implementa forward secrecy em cinco camadas distintas. Comprometer chaves futuras não afeta mensagens passadas.</p>
+
+  <div class="fs-level">
+    <div class="lvl-badge">Nível 1</div>
+    <div class="lvl-text"><strong>Handshake de Sessão:</strong> Chaves EC efémeras descartadas após derivação da chave de sessão. Cada ligação TCP tem chave de sessão única.</div>
+  </div>
+
+  <div class="fs-level">
+    <div class="lvl-badge">Nível 2</div>
+    <div class="lvl-text"><strong>Rotação de Sessão:</strong> A cada 2 mensagens (<code>ephemeral_key_interval = 2</code>), nova troca ECDH efémera. Chave anterior descartada imediatamente.</div>
+  </div>
+
+  <div class="fs-level">
+    <div class="lvl-badge">Nível 3</div>
+    <div class="lvl-text"><strong>Chave Efémera por Mensagem 1:1:</strong> Cada mensagem 1:1 usa uma chave AES-256 única gerada com <code>os.urandom(32)</code>. Comprometer uma mensagem não afeta outras.</div>
+  </div>
+
+  <div class="fs-level">
+    <div class="lvl-badge">Nível 4</div>
+    <div class="lvl-text"><strong>Rotação de Chave P2P:</strong> Canal P2P roda chaves a cada 2 mensagens com novo ECDH. Protocolo de troca sem interrupção do canal.</div>
+  </div>
+
+  <div class="fs-level">
+    <div class="lvl-badge">Nível 5</div>
+    <div class="lvl-text"><strong>Rekey de Grupo:</strong> Novo Kg gerado e distribuído quando a composição do grupo muda. Membros removidos não têm acesso ao novo Kg.</div>
+  </div>
+</section>
+
+<!-- THREADING -->
+<section id="threads">
+  <div class="section-header">
+    <span class="icon">⚙️</span>
+    <h2>Modelo de Threading do Cliente</h2>
+    <span class="tag">4 Threads</span>
+  </div>
+
+  <p>O cliente usa 4 threads concorrentes para gerir input do utilizador, recepção de mensagens e P2P simultaneamente.</p>
+
+  <div class="threads">
+    <div class="thread-card">
+      <div class="t-name">send_loop (main)</div>
+      <ul>
+        <li>Lê input do utilizador</li>
+        <li>Processa comandos (/msg, /falar, …)</li>
+        <li>Usa Event <code>ready</code> para sincronizar startup</li>
+      </ul>
+    </div>
+    <div class="thread-card">
+      <div class="t-name">receive_loop</div>
+      <ul>
+        <li>Aguarda mensagens do servidor</li>
+        <li>Gere rotação de chave de sessão</li>
+        <li>Processa chats, offline msgs, convites</li>
+      </ul>
+    </div>
+    <div class="thread-card">
+      <div class="t-name">p2p_listener_loop</div>
+      <ul>
+      <li>Aceita conexões P2P entrantes</li>
+        <li>Socket com timeout 1s (non-blocking)</li>
+        <li>Valida p2p_hello</li>
+        <li>Lança p2p_receive_loop por peer</li>
+      </ul>
+    </div>
+    <div class="thread-card">
+      <div class="t-name">p2p_receive_loop</div>
+      <ul>
+        <li>Criado por demanda (por peer)</li>
+        <li>Lê mensagens P2P diretas</li>
+        <li>Gere protocolo de rotação de chave P2P</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="card-grid">
+    <div class="card-sm">
+      <h4>Sincronização</h4>
+      <ul class="styled">
+        <li><code>state_lock</code> — protege todo o estado partilhado</li>
+        <li><code>print_lock</code> — evita interleaving no terminal</li>
+        <li><code>ready</code> (Event) — sincroniza arranque das threads</li>
+      </ul>
+    </div>
+    <div class="card-sm">
+      <h4>Escrita Atómica de Ficheiros</h4>
+      <p>Todos os ficheiros persistentes (histórico, grupos, users.json) são escritos via ficheiro temporário + <code>os.replace()</code>. Garante atomicidade — sem corrupção em caso de crash durante a escrita.</p>
+    </div>
+  </div>
+</section>
+
+<!-- DECISÕES DE DESIGN -->
+<section id="decisoes">
+  <div class="section-header">
+    <span class="icon">🧠</span>
+    <h2>Decisões de Design</h2>
+    <span class="tag">Trade-offs</span>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">1</div>
+    <div>
+      <div class="d-title">Rekey de Grupo por Evento, não por Contador</div>
+      <div class="d-body">A rotação de Kg é acionada por saída/expulsão de membros, não por número de mensagens.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      Rotação por contador em grupos grandes seria muito custosa: a distribuição cresce linearmente com o número de membros. Rotação por evento garante que membros removidos perdem acesso sem overhead desnecessário.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">2</div>
+    <div>
+      <div class="d-title">Porta 0 para Listener P2P</div>
+      <div class="d-body">O SO atribui a porta livre de forma atómica com <code>bind(('', 0))</code>.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      Selecionar uma porta e depois fazer bind cria uma race condition TOCTOU. A porta 0 resolve o problema de forma elegante e correta.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">3</div>
+    <div>
+      <div class="d-title">AAD diferente por Contexto</div>
+      <div class="d-body">Sessão usa <code>b"session-msg"</code>, grupos usam o <code>group_id</code> como AAD no GCM.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      Mesmo que uma chave seja reutilizada por acidente, o AAD diferente torna o ciphertext inválido em contexto errado. Protege contra reutilização cross-context.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">4</div>
+    <div>
+      <div class="d-title">Autenticação P2P Implícita (não por certificado)</div>
+      <div class="d-body">O <code>p2p_hello</code> é cifrado com a chave ECDH. Decifrar com sucesso prova identidade.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      Troca de certificados adicionaria um round-trip extra. A autenticação implícita é equivalente em segurança: só quem tem a chave EC privada correta consegue produzir um hello válido.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">5</div>
+    <div>
+      <div class="d-title">RSA-2048 para Chaves de Longo Prazo dos Clientes</div>
+      <div class="d-body">Clientes têm par RSA-2048; servidor/CA usa ECDSA SECP256R1.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      RSA-2048 é amplamente suportado e suficiente para o horizonte de segurança necessário. Para a CA usou-se ECDSA por ser mais eficiente em geração de certificados.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">6</div>
+    <div>
+      <div class="d-title">Salt determinístico no ECDH (SHA256 das chaves ordenadas)</div>
+      <div class="d-body">O salt é calculado por ambos os lados sem comunicação adicional.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê</strong>
+      Evita um round-trip extra para trocar o salt. As chaves públicas são conhecidas por ambos, pelo que o salt é determinístico e único para cada handshake.
+    </div>
+  </div>
+
+  <div class="decision-row">
+    <div class="d-num">7</div>
+    <div>
+      <div class="d-title">Chave de Histórico Estática por Utilizador</div>
+      <div class="d-body">Uma chave AES-256 por utilizador, cifrada com a sua própria chave pública RSA.</div>
+    </div>
+    <div class="d-why">
+      <strong>Porquê (limitação aceite)</strong>
+      Simplifica o acesso ao histórico. É uma limitação conhecida: comprometer a chave RSA do utilizador expõe todo o histórico local. Documentado como trade-off de design.
+    </div>
+  </div>
+</section>
+
+<!-- CRIPTOGRAFIA RESUMO -->
+<section id="cripto">
+  <div class="section-header">
+    <span class="icon">🔒</span>
+    <h2>Resumo Criptográfico</h2>
+    <span class="tag">Primitivas</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Finalidade</th>
+          <th>Primitiva</th>
+          <th>Detalhes</th>
+          <th>Onde</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Chaves da CA (servidor)</td>
+          <td><code>ECDSA SECP256R1</code></td>
+          <td>Certificados válidos 6 meses</td>
+          <td><code>server/ca.py</code></td>
+        </tr>
+        <tr>
+          <td>Chaves de longo prazo (cliente)</td>
+          <td><code>RSA-2048</code></td>
+          <td>Chave privada cifrada com password do utilizador</td>
+          <td><code>client/crypto_client.py</code></td>
+        </tr>
+        <tr>
+          <td>Handshake de sessão</td>
+          <td><code>ECDH SECP256R1 + HKDF-SHA256</code></td>
+          <td>Chaves efémeras descartadas; rotação a cada 2 msgs</td>
+          <td><code>common/crypto_utils.py</code></td>
+        </tr>
+        <tr>
+          <td>Cifra de transporte</td>
+          <td><code>AES-256-GCM</code></td>
+          <td>AAD: <code>b"session-msg"</code></td>
+          <td>Todas as camadas</td>
+        </tr>
+        <tr>
+          <td>Cifra de mensagem 1:1 (E2E)</td>
+          <td><code>AES-256-GCM</code> + chave efémera</td>
+          <td>Chave nova por mensagem via <code>os.urandom(32)</code></td>
+          <td><code>client/client_utils.py</code></td>
+        </tr>
+        <tr>
+          <td>Encapsulamento de chave</td>
+          <td><code>RSA-OAEP SHA-256</code></td>
+          <td>Para chaves efémeras, Kg, chave de histórico</td>
+          <td>Múltiplos</td>
+        </tr>
+        <tr>
+          <td>Assinatura de entrega Kg</td>
+          <td><code>RSA-PSS SHA-256</code></td>
+          <td><code>group_id + username + Kg_encrypted</code></td>
+          <td><code>client/client_utils.py</code></td>
+        </tr>
+        <tr>
+          <td>Cifra de grupo</td>
+          <td><code>AES-256-GCM</code></td>
+          <td>AAD: <code>group_id</code></td>
+          <td><code>client/client_utils.py</code></td>
+        </tr>
+        <tr>
+          <td>Hash de password</td>
+          <td><code>Argon2id</code></td>
+          <td>64 MB, 3 iter, 4 lanes, 32 bytes output</td>
+          <td><code>server/user_story.py</code></td>
+        </tr>
+        <tr>
+          <td>Cifra de ficheiros do servidor</td>
+          <td><code>AES-256-GCM</code></td>
+          <td>Chave via HKDF-SHA256 da passphrase do servidor</td>
+          <td><code>server/user_story.py</code></td>
+        </tr>
+        <tr>
+          <td>Comparação de hashes</td>
+          <td><code>hmac.compare_digest()</code></td>
+          <td>Tempo constante — previne timing attacks</td>
+          <td><code>server/server_utils.py</code></td>
+        </tr>
+        <tr>
+          <td>Canal P2P</td>
+          <td><code>ECDH SECP256R1</code></td>
+          <td>Rotação a cada 2 msgs, sem servidor</td>
+          <td><code>common/p2p_utils.py</code></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- AMEAÇAS E MITIGAÇÕES -->
+<section id="ameacas">
+  <div class="section-header">
+    <span class="icon">⚔️</span>
+    <h2>Ameaças e Mitigações</h2>
+    <span class="tag">Threat Model</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>Ataque</th>
+          <th>Mitigação</th>
+          <th>Estado</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>Memory DoS (mensagens gigantes)</td>
+          <td>Limite de 10 MB por mensagem</td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Timing attack (verificação de password)</td>
+          <td><code>hmac.compare_digest()</code></td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>IP Spoofing em P2P</td>
+          <td>Servidor valida <code>listen_ip == IP real</code></td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Man-in-the-Middle</td>
+          <td>Verificação de certificados (assinatura + validade)</td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Replay attack (mensagens de sessão)</td>
+          <td>Rotação frequente de chave de sessão + AAD contextual</td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Comprometimento de chave futura</td>
+          <td>Forward secrecy em 5 níveis</td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Acesso de membro removido a msgs futuras</td>
+          <td>Rekey obrigatório após remoção</td>
+          <td><span class="badge badge-green">Implementado</span></td>
+        </tr>
+        <tr>
+          <td>Revogação de certificados</td>
+          <td>Sem CRL/OCSP — certs válidos 6 meses</td>
+          <td><span class="badge badge-yellow">Limitação</span></td>
+        </tr>
+        <tr>
+          <td>Metadados (quem fala com quem)</td>
+          <td>Servidor centralizado tem acesso a metadados</td>
+          <td><span class="badge badge-yellow">Limitação</span></td>
+        </tr>
+        <tr>
+          <td>Comprometimento da chave RSA expõe histórico</td>
+          <td>Chave de histórico estática (não roda)</td>
+          <td><span class="badge badge-yellow">Limitação</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<!-- LIMITAÇÕES -->
+<section id="limitacoes">
+  <div class="section-header">
+    <span class="icon">⚠️</span>
+    <h2>Limitações Conhecidas</h2>
+    <span class="tag">Identificadas no Relatório</span>
+  </div>
+
+  <div class="card-grid">
+    <div class="card-sm">
+      <h4>Revogação de Certificados</h4>
+      <p>Não existe implementação de CRL ou OCSP. Certificados comprometidos permanecem válidos até expirar (máx. 6 meses). Uma extensão futura poderia implementar uma lista de revogação simples no servidor.</p>
+    </div>
+    <div class="card-sm">
+      <h4>Metadados de Comunicação</h4>
+      <p>O servidor centralizado tem visibilidade sobre quem comunica com quem (metadados). O conteúdo está protegido mas o padrão de comunicação não. Solução completa exigiria onion routing.</p>
+    </div>
+    <div class="card-sm">
+      <h4>Chave de Histórico Estática</h4>
+      <p>O histórico local usa uma chave AES-256 fixa por utilizador. Comprometer a chave RSA do utilizador expõe todo o histórico passado. Forward secrecy não se aplica ao histórico.</p>
+    </div>
+    <div class="card-sm">
+      <h4>KDF para Ficheiros do Servidor</h4>
+      <p>A chave para cifrar <code>users.json</code> usa HKDF-SHA256 (rápido) em vez de Argon2id. Se um atacante obtiver o ficheiro e a passphrase, o ataque offline é mais rápido do que seria com Argon2id.</p>
+    </div>
+  </div>
+</section>
+
+<!-- COMANDOS -->
+<section id="comandos">
+  <div class="section-header">
+    <span class="icon">💻</span>
+    <h2>Interface de Utilizador — Comandos</h2>
+    <span class="tag">CLI</span>
+  </div>
+
+  <div class="cmd-grid">
+    <div class="cmd-item"><span class="cmd">/ajuda</span><span class="desc">Mostra menu de ajuda</span></div>
+    <div class="cmd-item"><span class="cmd">/falar &lt;user&gt;</span><span class="desc">Inicia conversa 1:1 via servidor</span></div>
+    <div class="cmd-item"><span class="cmd">/p2p &lt;user&gt;</span><span class="desc">Solicita canal P2P direto</span></div>
+    <div class="cmd-item"><span class="cmd">/msg &lt;texto&gt;</span><span class="desc">Envia mensagem na conversa ativa</span></div>
+    <div class="cmd-item"><span class="cmd">/create_group &lt;nome&gt; &lt;u1&gt; ...</span><span class="desc">Cria grupo com membros iniciais</span></div>
+    <div class="cmd-item"><span class="cmd">/aceitar [nome]</span><span class="desc">Aceita convite de grupo pendente</span></div>
+    <div class="cmd-item"><span class="cmd">/grupo [nome]</span><span class="desc">Entra em grupo / lista grupos</span></div>
+    <div class="cmd-item"><span class="cmd">/rekey &lt;nome&gt;</span><span class="desc">Rotação de chave de grupo (admin)</span></div>
+    <div class="cmd-item"><span class="cmd">/add_membro &lt;grupo&gt; &lt;user&gt;</span><span class="desc">Adiciona membro ao grupo (admin)</span></div>
+    <div class="cmd-item"><span class="cmd">/expulsar &lt;grupo&gt; &lt;user&gt;</span><span class="desc">Expulsa membro do grupo (admin)</span></div>
+    <div class="cmd-item"><span class="cmd">/sair_grupo [nome]</span><span class="desc">Sai voluntariamente do grupo</span></div>
+    <div class="cmd-item"><span class="cmd">/voltar</span><span class="desc">Sai da conversa ativa</span></div>
+    <div class="cmd-item"><span class="cmd">/caixa</span><span class="desc">Mostra inbox (mensagens não lidas)</span></div>
+    <div class="cmd-item"><span class="cmd">/ler &lt;user&gt;</span><span class="desc">Marca mensagens como lidas</span></div>
+    <div class="cmd-item"><span class="cmd">/historico [user/grupo]</span><span class="desc">Visualiza histórico de conversa</span></div>
+    <div class="cmd-item"><span class="cmd">/ver_mais</span><span class="desc">Pagina para mensagens mais antigas</span></div>
+    <div class="cmd-item"><span class="cmd">/sair</span><span class="desc">Termina aplicação</span></div>
+  </div>
+</section>
+
+<!-- PERSISTÊNCIA -->
+<section id="persistencia">
+  <div class="section-header">
+    <span class="icon">💾</span>
+    <h2>Persistência de Dados</h2>
+    <span class="tag">At Rest</span>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th>Ficheiro</th><th>Localização</th><th>Conteúdo</th><th>Proteção</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>users.json</code></td>
+          <td><code>data/</code></td>
+          <td>Credenciais, certificados</td>
+          <td>AES-256-GCM (chave via HKDF da passphrase)</td>
+        </tr>
+        <tr>
+          <td><code>groups.json</code></td>
+          <td><code>data/</code></td>
+          <td>Definições de grupos, membros</td>
+          <td>AES-256-GCM (contexto separado)</td>
+        </tr>
+        <tr>
+          <td><code>offline_msg.json</code></td>
+          <td><code>data/</code></td>
+          <td>Mensagens offline</td>
+          <td>JSON limpo (conteúdo já cifrado E2E)</td>
+        </tr>
+        <tr>
+          <td><code>ca_cert.pem</code></td>
+          <td><code>certs/</code></td>
+          <td>Certificado público da CA</td>
+          <td>Público</td>
+        </tr>
+        <tr>
+          <td><code>ca_pkey.pem</code></td>
+          <td><code>certs/</code></td>
+          <td>Chave privada da CA</td>
+          <td>BestAvailableEncryption (passphrase servidor)</td>
+        </tr>
+        <tr>
+          <td><code>pk_&lt;user&gt;.pem</code></td>
+          <td><code>certs/</code></td>
+          <td>Chave privada RSA do cliente</td>
+          <td>BestAvailableEncryption (password utilizador)</td>
+        </tr>
+        <tr>
+          <td><code>history_&lt;user&gt;.json</code></td>
+          <td><code>certs/</code></td>
+          <td>Histórico de mensagens</td>
+          <td>AES-256-GCM (chave RSA-OAEP no ficheiro)</td>
+        </tr>
+        <tr>
+          <td><code>groups_&lt;user&gt;.json</code></td>
+          <td><code>certs/</code></td>
+          <td>Membros e Kg dos grupos</td>
+          <td>Kg cifrado com RSA-OAEP do utilizador</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+</div>
+
+<footer>
+  <div style="margin-bottom: 0.5rem; font-weight: 700; color: var(--text3);">SSI G22 — Sistema de Mensagens Seguras</div>
+  <div>Python 3.13 · cryptography 48.0 · argon2-cffi · TCP Sockets</div>
+  <div style="margin-top: 0.5rem; font-size: 0.78rem;">Gerado para defesa do trabalho prático · 2025/2026</div>
+</footer>
+
+</body>
+</html>

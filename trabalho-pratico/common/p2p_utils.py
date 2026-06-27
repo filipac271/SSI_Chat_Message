@@ -114,19 +114,21 @@ def close_p2p_session(p2p_state, state_lock, reason: str, notify_peer: bool) -> 
             pass
 
 
-def activate_p2p_socket(p2p_sock: socket.socket, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, safe_print) -> None:
+def activate_p2p_socket(p2p_sock: socket.socket, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, safe_print, current_group=None) -> None:
     with state_lock:
         p2p_state["socket"] = p2p_sock
         p2p_state["active"] = True
         p2p_state["mode"] = "p2p_active"
         current_target[0] = p2p_state["peer"]
+        if current_group is not None:
+            current_group[0] = None  # sair do modo grupo ao ativar canal P2P
         peer = p2p_state["peer"]
     safe_print(print_lock, f"\nCanal P2P ativo com {peer}", show_prompt=True)
     thread = threading.Thread(target=p2p_receive_loop, args=(p2p_state, current_target, inbox, state_lock, print_lock, running), daemon=True)
     thread.start()
 
 
-def connect_as_p2p_connector(p2p_state, current_target, inbox, state_lock, print_lock, running, p2p_receive_loop, safe_print) -> None:
+def connect_as_p2p_connector(p2p_state, current_target, inbox, state_lock, print_lock, running, p2p_receive_loop, safe_print, current_group=None) -> None:
     with state_lock:
         peer = p2p_state.get("peer")
         peer_ip = p2p_state.get("peer_ip")
@@ -140,7 +142,7 @@ def connect_as_p2p_connector(p2p_state, current_target, inbox, state_lock, print
         p2p_sock.connect((peer_ip, int(peer_port)))
         hello = {"type": "p2p_hello", "from_user": self_user}
         p2p_sock.sendall(crypto_utils.encrypt_json_message(shared_key, hello))
-        activate_p2p_socket(p2p_sock, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, safe_print)
+        activate_p2p_socket(p2p_sock, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, safe_print, current_group=current_group)
     except OSError as exc:
         safe_print(print_lock, f"\nFalha ao ligar P2P com {peer}: {exc}", show_prompt=True)
     except Exception as exc:

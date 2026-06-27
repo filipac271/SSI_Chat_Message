@@ -105,7 +105,7 @@ def p2p_receive_loop(p2p_state, current_target, inbox, state_lock, print_lock, r
         current_target[0] = None
 
 
-def p2p_listener_loop(p2p_state, current_target, inbox, state_lock, print_lock, running) -> None:
+def p2p_listener_loop(p2p_state, current_target, inbox, state_lock, print_lock, running, current_group=None) -> None:
     while running[0]:
         with state_lock:
             listener = p2p_state.get("listener_socket")
@@ -133,7 +133,7 @@ def p2p_listener_loop(p2p_state, current_target, inbox, state_lock, print_lock, 
             if hello.get("type") != "p2p_hello" or hello.get("from_user") != expected_peer:
                 p2p_sock.close()
                 continue
-            p2p_utils.activate_p2p_socket(p2p_sock, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, client_utils.safe_print)
+            p2p_utils.activate_p2p_socket(p2p_sock, p2p_state, current_target, state_lock, print_lock, inbox, running, p2p_receive_loop, client_utils.safe_print, current_group=current_group)
         except (ValueError, TypeError, json.JSONDecodeError) as exc:
             client_utils.safe_print(print_lock, f"\nHandshake P2P inválido: {exc}", show_prompt=True)
             try:
@@ -164,7 +164,7 @@ def receive_loop(sock: socket.socket, derived_session_key, current_target, curre
                     with state_lock:
                         role = p2p_state.get("role")
                     if role == "connector":
-                        p2p_utils.connect_as_p2p_connector(p2p_state, current_target, inbox, state_lock, print_lock, running, p2p_receive_loop, client_utils.safe_print)
+                        p2p_utils.connect_as_p2p_connector(p2p_state, current_target, inbox, state_lock, print_lock, running, p2p_receive_loop, client_utils.safe_print, current_group=current_group)
                 if handled:
                     continue
             if server_type == "resposta_cert":
@@ -376,7 +376,7 @@ def main() -> None:
         listener_socket, listen_port = crypto_client.create_p2p_listener_socket(p2p_state["listen_ip"])
         p2p_state["listener_socket"] = listener_socket
         p2p_state["listen_port"] = listen_port
-        p2p_listener_thread = threading.Thread(target=p2p_listener_loop, args=(p2p_state, current_target, inbox, state_lock, print_lock, running), daemon=True)
+        p2p_listener_thread = threading.Thread(target=p2p_listener_loop, args=(p2p_state, current_target, inbox, state_lock, print_lock, running, current_group), daemon=True)
         p2p_listener_thread.start()
     except OSError as exc:
         print(f"Aviso: listener P2P não iniciou ({exc}).")
