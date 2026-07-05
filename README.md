@@ -36,19 +36,28 @@ trabalho-pratico/
 
 #### Como executar
 
-Requisitos: Python 3.10+ e a biblioteca `cryptography` instalada (`pip install cryptography`).
+Requisitos: Python 3.10+.
+
+0. Criar e ativar um ambiente virtual na raiz do `trabalho-pratico/`, e instalar a biblioteca `cryptography` (necessária tanto para o servidor como para o cliente):
+
+   ```bash
+   cd trabalho-pratico
+   python3 -m venv venv
+   source venv/bin/activate
+   pip install cryptography
+   ```
 
 1. Iniciar o servidor (pede uma passphrase para proteger a chave da CA e o ficheiro de utilizadores):
 
    ```bash
-   cd trabalho-pratico/server
+   cd server
    python3 server.py
    ```
 
-2. Iniciar um ou mais clientes, cada um numa consola diferente (a app pede para escolher entre Login ou Registo):
+2. Iniciar um ou mais clientes, cada um numa consola diferente (repetir `source venv/bin/activate` nessa consola), a app pede para escolher entre Login ou Registo:
 
    ```bash
-   cd trabalho-pratico/client
+   cd client
    python3 client.py
    ```
 
