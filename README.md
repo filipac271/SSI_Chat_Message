@@ -10,4 +10,46 @@ Estes devem ser colocados na diretoria `guioes`, dentro da semana correspondente
 
 ### Trabalho Prático
 
-Este deverá ser depositado dentro da diretoria `trabalho-pratico`.
+O trabalho prático (`trabalho-pratico/`) consiste num sistema de chat cliente-servidor com **End-to-End Encryption (E2EE)**, desenvolvido em Python com a biblioteca `cryptography`, conforme o [enunciado](trabalho-pratico/SSI_enunciado.pdf).
+
+O relatório completo, com a descrição da arquitetura, do modelo de segurança e das primitivas criptográficas utilizadas, está em [`trabalho-pratico/relatorio.md`](trabalho-pratico/relatorio.md).
+
+#### Funcionalidades principais
+
+- Mensagens privadas cliente-a-cliente cifradas de ponta a ponta (o servidor nunca acede ao conteúdo).
+- Autoridade de Certificação (CA) própria, com o servidor a emitir certificados X.509 para cada utilizador registado.
+- Canal peer-to-peer direto entre clientes, negociado via servidor, com rotação periódica de chave.
+- Mensagens de grupo com gestão de admin/sub-admin e rekey da chave de grupo.
+- Entrega de mensagens offline quando o destinatário não está ligado.
+- Forward secrecy a vários níveis (sessão cliente-servidor, canal P2P, mensagens 1:1 e chave de grupo).
+- Histórico de conversas cifrado, guardado localmente por utilizador.
+
+#### Estrutura
+
+```
+trabalho-pratico/
+├── server/        # servidor TCP, CA e persistência de utilizadores/grupos
+├── client/        # cliente interativo (linha de comandos)
+├── common/        # utilitários criptográficos e de P2P partilhados
+└── relatorio.md   # relatório do projeto
+```
+
+#### Como executar
+
+Requisitos: Python 3.10+ e a biblioteca `cryptography` instalada (`pip install cryptography`).
+
+1. Iniciar o servidor (pede uma passphrase para proteger a chave da CA e o ficheiro de utilizadores):
+
+   ```bash
+   cd trabalho-pratico/server
+   python3 server.py
+   ```
+
+2. Iniciar um ou mais clientes, cada um numa consola diferente (a app pede para escolher entre Login ou Registo):
+
+   ```bash
+   cd trabalho-pratico/client
+   python3 client.py
+   ```
+
+3. Dentro do cliente, usar `/ajuda` para ver a lista de comandos disponíveis (`/falar`, `/p2p`, `/create_group`, `/historico`, etc.).
